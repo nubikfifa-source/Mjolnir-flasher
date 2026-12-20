@@ -1,5 +1,4 @@
 name: Release LokeFlash
-
 on:
   workflow_dispatch:
     inputs:
@@ -12,10 +11,8 @@ on:
         default: true
   push:
     tags: ['v*']
-
 permissions:
   contents: write
-
 jobs:
   get_version:
     runs-on: ubuntu-latest
@@ -29,15 +26,13 @@ jobs:
           import urllib.request,json,re,os
           r=os.environ.get('GITHUB_REPOSITORY','o/r')
           try:
-              req=urllib.request.Request('https://api.github.com/repos/'+r+'/releases/latest',headers={'User-Agent':'GitHub Actions'})
-              d=json.loads(urllib.request.urlopen(req,timeout=10).read())
-              t=d.get('tag_name','v0.0.0')
+              req=urllib.request.Request('https://api.github.com/repos/'+r+'/releases/latest',headers={'User-Agent':'GA'})
+              t=json.loads(urllib.request.urlopen(req,timeout=10).read()).get('tag_name','v0.0.0')
           except Exception:
               t='v0.0.0'
           m=re.search(r'v(\d+)\.(\d+)\.(\d+)',t)
           v=('v'+m.group(1)+'.'+m.group(2)+'.'+str(int(m.group(3))+1)) if m else 'v1.0.0'
           open(os.environ['GITHUB_OUTPUT'],'a').write('APP_VERSION='+v+'\n')
-
   prepare:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -48,32 +43,30 @@ jobs:
           cat > lokeflash.py <<'PY'
           import tkinter as tk
           from tkinter import ttk,filedialog,messagebox
-          import os,sys,subprocess,threading,queue,json,zipfile,tarfile,platform,urllib.request,tempfile,shutil,datetime,locale
+          import os,sys,subprocess,threading,queue,json,zipfile,tarfile,platform,urllib.request,tempfile,datetime,locale
           V='{{APP_VERSION}}'
           REPO='{{GITHUB_REPOSITORY}}'
           CFG='lokeflash_config.json'
           LANGS={'ru':'Русский','en':'English','ja':'日本語','zh':'中文'}
-          NAT={v:k for k,v in LANGS.items()}
-          T={'ru':{'tab1':'Прошивка','tab2':'Настройки','classic':'Классические слоты BL/AP/CP/CSC + PIT','dyn':'Динамическая очередь слотов','add':'➕ Добавить образ','smart':'📦 Прошить ZIP / TAR.MD5','theme':'Тема','font':'Размер шрифта','lang':'Язык','flash':'🚀 ПРОШИТЬ','kill':'⛔ KILL','reboot':'Auto-Reboot','repart':'Repartition','vbmeta':'vbmeta_disabled','restart':'Язык применится после перезапуска','latest':'Доступна версия','cur':'Текущая версия','upd':'Обновление'},
-          'en':{'tab1':'Flash','tab2':'Settings','classic':'Classic slots BL/AP/CP/CSC + PIT','dyn':'Dynamic slot queue','add':'➕ Add image','smart':'📦 Flash ZIP / TAR.MD5','theme':'Theme','font':'Font size','lang':'Language','flash':'🚀 FLASH','kill':'⛔ KILL','reboot':'Auto-Reboot','repart':'Repartition','vbmeta':'vbmeta_disabled','restart':'Language applies after restart','latest':'Latest version','cur':'Current version','upd':'Update'},
-          'ja':{'tab1':'書き込み','tab2':'設定','classic':'古典スロット BL/AP/CP/CSC + PIT','dyn':'動的スロットキュー','add':'➕ 画像を追加','smart':'📦 ZIP/TAR.MD5 書き込み','theme':'テーマ','font':'フォントサイズ','lang':'言語','flash':'🚀 書き込み','kill':'⛔ 強制停止','reboot':'自動再起動','repart':'再パーティション','vbmeta':'vbmeta_disabled','restart':'再起動後に言語が適用されます','latest':'最新バージョン','cur':'現在のバージョン','upd':'更新'},
-          'zh':{'tab1':'刷写','tab2':'设置','classic':'经典槽位 BL/AP/CP/CSC + PIT','dyn':'动态槽位队列','add':'➕ 添加镜像','smart':'📦 刷写 ZIP / TAR.MD5','theme':'主题','font':'字体大小','lang':'语言','flash':'🚀 刷写','kill':'⛔ 强停','reboot':'自动重启','repart':'重新分区','vbmeta':'vbmeta_disabled','restart':'语言将在重启后应用','latest':'最新版本','cur':'当前版本','upd':'更新'}}
+          T={'ru':{'tab1':'Прошивка','tab2':'Настройки','classic':'Слоты BL/AP/CP/CSC + PIT','dyn':'Динамическая очередь слотов','add':'➕ Добавить образ','smart':'📦 Прошить ZIP / TAR.MD5','theme':'Тема','font':'Шрифт','lang':'Язык','flash':'🚀 ПРОШИТЬ','kill':'⛔ KILL','restart':'Язык применится после перезапуска','upd':'Обновление'},
+          'en':{'tab1':'Flash','tab2':'Settings','classic':'Slots BL/AP/CP/CSC + PIT','dyn':'Dynamic slot queue','add':'➕ Add image','smart':'📦 Flash ZIP / TAR.MD5','theme':'Theme','font':'Font','lang':'Language','flash':'🚀 FLASH','kill':'⛔ KILL','restart':'Language applies after restart','upd':'Update'},
+          'ja':{'tab1':'書き込み','tab2':'設定','classic':'スロット BL/AP/CP/CSC + PIT','dyn':'動的スロットキュー','add':'➕ 画像を追加','smart':'📦 ZIP/TAR.MD5 書き込み','theme':'テーマ','font':'フォント','lang':'言語','flash':'🚀 書き込み','kill':'⛔ 停止','restart':'再起動後に適用','upd':'更新'},
+          'zh':{'tab1':'刷写','tab2':'设置','classic':'槽位 BL/AP/CP/CSC + PIT','dyn':'动态槽位队列','add':'➕ 添加镜像','smart':'📦 刷写 ZIP / TAR.MD5','theme':'主题','font':'字体','lang':'语言','flash':'🚀 刷写','kill':'⛔ 强停','restart':'重启后生效','upd':'更新'}}
           class App:
            def __init__(s,r):
-            s.r=r;s.cfg=s.ld()
-            s.lang=s.cfg.get('lang','')
+            s.r=r;s.cfg=s.ld();s.lang=s.cfg.get('lang','')
             if s.lang not in T:
              try:
-              s.lang=(locale.getdefaultlocale()[0] or 'en')[:2]
+              s.lang=(locale.getlocale()[0] or 'en')[:2]
              except Exception:
               s.lang='en'
             if s.lang not in T:
              s.lang='en'
             s.r.title('LokeFlash '+V+' | Download Mode (Loke Protocol)');s.r.geometry('900x700');s.r.configure(bg='#07090F')
             s.c={'bg':'#07090F','card':'#0E1320','b':'#0088FF','c':'#00F0FF','r':'#FF0055','t':'#E0E6ED'}
-            s.q=queue.Queue();s.busy=False;s.rows=[];s.ui();s.os_check();s.pulse();s.poll()
+            s.q=queue.Queue();s.busy=False;s.rows=[];s.tick=0;s.ui();s.os_check();s.pulse();s.poll()
            def tr(s,k):
-            return T.get(s.lang,T['en']).get(k,T['en'].get(k,k))
+            return T[s.lang].get(k,k)
            def ld(s):
             try:
              return json.load(open(CFG))
@@ -104,9 +97,9 @@ jobs:
              tk.Button(w,text='📁',command=lambda x=v:s.pick(x),bg=s.c['b'],fg='#000',relief='flat').pack(side='right')
             opt=tk.Frame(f1,bg=s.c['bg']);opt.pack(fill='x',pady=2)
             s.reboot=tk.BooleanVar(value=True);s.repart=tk.BooleanVar()
-            tk.Checkbutton(opt,text=s.tr('reboot'),variable=s.reboot,bg=s.c['bg'],fg=s.c['t'],selectcolor=s.c['card']).pack(side='left',padx=5)
-            tk.Checkbutton(opt,text=s.tr('repart'),variable=s.repart,bg=s.c['bg'],fg=s.c['t'],selectcolor=s.c['card']).pack(side='left')
-            tk.Button(opt,text=s.tr('vbmeta'),command=s.vbmeta,bg=s.c['card'],fg=s.c['c'],relief='flat').pack(side='right')
+            tk.Checkbutton(opt,text='Auto-Reboot',variable=s.reboot,bg=s.c['bg'],fg=s.c['t'],selectcolor=s.c['card']).pack(side='left',padx=5)
+            tk.Checkbutton(opt,text='Repartition',variable=s.repart,bg=s.c['bg'],fg=s.c['t'],selectcolor=s.c['card']).pack(side='left')
+            tk.Button(opt,text='vbmeta_disabled',command=s.vbmeta,bg=s.c['card'],fg=s.c['c'],relief='flat').pack(side='right')
             dyn=tk.LabelFrame(f1,text=s.tr('dyn'),bg=s.c['card'],fg=s.c['b']);dyn.pack(fill='both',expand=1,pady=4)
             s.dyn=tk.Frame(dyn,bg=s.c['card']);s.dyn.pack(fill='both',expand=1)
             tk.Button(dyn,text=s.tr('add'),command=s.add,bg=s.c['b'],fg='#000',relief='flat').pack(fill='x',pady=2)
@@ -127,7 +120,9 @@ jobs:
             tk.Button(btns,text=s.tr('flash'),command=s.flash,bg=s.c['b'],fg='#000',width=12,relief='flat').pack(pady=2)
             tk.Button(btns,text=s.tr('kill'),command=s.kill,bg=s.c['r'],fg='#FFF',width=12,relief='flat').pack(pady=2)
            def set_lang(s):
-            s.cfg['lang']=NAT[s.lcb.get()];s.sv();messagebox.showinfo(s.tr('upd'),s.tr('restart'))
+            k=[a for a,b in LANGS.items() if b==s.lcb.get()][0];s.cfg['lang']=k;s.sv();messagebox.showinfo(s.tr('upd'),s.tr('restart'))
+           def set_theme(s):
+            s.cfg['theme']=s.theme.get();s.cfg['font_size']=int(s.fsize.get());s.sv();s.log('Theme: '+s.theme.get(),'b')
            def pick(s,v):
             p=filedialog.askopenfilename(initialdir=s.cfg.get('last_dir','.'))
             if p:
@@ -158,7 +153,7 @@ jobs:
                 s.sideload(p);return
               for n in names:
                if n.lower().endswith(('.img','.bin','.lz4')):
-                out=os.path.join(tmp,os.path.basename(n));open(out,'wb').write(z.read(n));s.map_name(os.path.basename(n),out,found)
+                out=os.path.join(tmp,os.path.basename(n));open(out,'wb').write(z.read(n));s.map_name(out,found)
              else:
               try:
                t=tarfile.open(p,'r:*')
@@ -168,13 +163,14 @@ jobs:
                if m.isfile() and m.name.lower().endswith(('.img','.bin','.lz4')):
                 out=os.path.join(tmp,os.path.basename(m.name));f=t.extractfile(m)
                 if f:
-                 open(out,'wb').write(f.read());s.map_name(os.path.basename(m.name),out,found)
+                 open(out,'wb').write(f.read());s.map_name(out,found)
             except Exception as e:
              s.log('Archive error: '+str(e),'r');return
             for k in ['BL','AP','CP','CSC']:
              if k in found:
               s.files[k].set(found[k])
-            s.log('Smart unpack done. Found: '+(', '.join(found.keys()) if found else 'none'),'b')           def map_name(s,name,path,found):
+            s.log('Smart unpack done: '+(', '.join(found.keys()) if found else 'none'),'b')
+           def map_name(s,path,found):
             if path.endswith('.lz4'):
              try:
               subprocess.run(['lz4','-d',path,path[:-4]],check=1);path=path[:-4]
@@ -217,7 +213,7 @@ jobs:
                  pass
              except Exception:
               pass
-             s.log('macOS: quarantine removal and admin execution are used when flashing','c')
+             s.log('macOS: quarantine removal and admin execution used when flashing','c')
             elif sysname=='Windows':
              s.log('Windows: install WinUSB/libusbK via Zadig for VID 04E8','c')
              tk.Button(s.r,text='Device Manager',command=lambda:subprocess.Popen('devmgmt.msc',shell=True),bg=s.c['card'],fg=s.c['b'],relief='flat').pack(side='bottom')
@@ -233,8 +229,9 @@ jobs:
             except Exception as e:
              s.log('udev error: '+str(e),'r')
            def pulse(s):
+            s.tick+=1
             if s.busy:
-             s.cv.itemconfig(s.dot,fill=s.c['c'] if s.cv.itemcget(s.dot,'fill')==s.c['b'] else s.c['b'])
+             s.cv.itemconfig(s.dot,fill=s.c['c'] if s.tick%2 else s.c['b'])
             else:
              s.cv.itemconfig(s.dot,fill=s.c['r'])
             s.r.after(500,s.pulse)
@@ -266,7 +263,7 @@ jobs:
                cmd += ['--pit',pit]
               for k in ['BL','AP','CP','CSC']:
                f=s.files[k].get().strip()
-               if f and os.path.exists(f):
+              if f and os.path.exists(f):
                 cmd += ['--'+k,f]
               for en,pv,pt in s.rows:
                if en.get():
@@ -300,14 +297,11 @@ jobs:
            def heimdall(s):
             base=getattr(sys,'_MEIPASS',os.path.abspath('.'))
             return os.path.join(base,'heimdall.exe' if os.name=='nt' else 'heimdall')
-           def set_theme(s):
-            s.cfg['theme']=s.theme.get();s.cfg['font_size']=int(s.fsize.get());s.sv();s.log('Theme: '+s.theme.get()+' size '+str(s.cfg['font_size']),'b')
            def update(s):
             try:
              req=urllib.request.Request('https://api.github.com/repos/'+REPO+'/releases/latest',headers={'User-Agent':'LokeFlash'})
              d=json.loads(urllib.request.urlopen(req,timeout=10).read())
-             latest=d.get('tag_name','')
-             messagebox.showinfo(s.tr('upd'),s.tr('latest')+': '+latest+' / '+s.tr('cur')+': '+V)
+             messagebox.showinfo(s.tr('upd'),d.get('tag_name','')+' | '+V)
             except Exception as e:
              messagebox.showerror(s.tr('upd'),str(e))
           if __name__=='__main__':
@@ -320,7 +314,6 @@ jobs:
         with:
           name: p
           path: lokeflash.py
-
   build_macos_intel:
     runs-on: macos-latest
     timeout-minutes: 60
@@ -330,70 +323,18 @@ jobs:
       - uses: actions/download-artifact@v4
         with: {name: p}
       - run: brew install cmake pkg-config autoconf automake libtool
-      - name: Static libusb for x86_64
-        run: |
-          git clone --depth 1 https://github.com/libusb/libusb.git lusbx
-          cd lusbx && ./autogen.sh
-          ./configure --host=x86_64-apple-darwin --disable-shared --enable-static CC="cc -arch x86_64" CXX="c++ -arch x86_64" --prefix=$GITHUB_WORKSPACE/usbx
-          make -j4 && make install
+      - run: git clone --depth 1 https://github.com/libusb/libusb.git lusbx && cd lusbx && ./autogen.sh && ./configure --host=x86_64-apple-darwin --disable-shared --enable-static CC="cc -arch x86_64" CXX="c++ -arch x86_64" --prefix=$GITHUB_WORKSPACE/usbx && make -j4 && make install
       - run: git clone --depth 1 https://github.com/Benjamin-Dobell/Heimdall.git h
-      - name: Patch BridgeManager via python
-        run: |
-          python3 - <<'P'
-          p='h/heimdall/source/BridgeManager.cpp'
-          lines=open(p,encoding='utf-8',errors='ignore').read().split('\n')
-          out=[];done=False
-          for ln in lines:
-              if not done and 'libusb_claim_interface(' in ln:
-                  out.append(ln[:len(ln)-len(ln.lstrip())]+'libusb_set_auto_detach_kernel_driver(deviceHandle, 1);')
-                  done=True
-              out.append(ln)
-          open(p,'w').write('\n'.join(out))
-          print('patched:',done)
-          P
-      - name: Build Heimdall x86_64
-        run: |
-          cd h
-          export PKG_CONFIG_PATH=$GITHUB_WORKSPACE/usbx/lib/pkgconfig
-          cmake -B b -DDISABLE_FRONTEND=ON -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_OSX_ARCHITECTURES=x86_64 \
-            -DCMAKE_C_FLAGS="-arch x86_64" -DCMAKE_CXX_FLAGS="-arch x86_64" \
-            -DLIBUSB_INCLUDE_DIR=$GITHUB_WORKSPACE/usbx/include/libusb-1.0 \
-            -DLIBUSB_LIBRARY=$GITHUB_WORKSPACE/usbx/lib/libusb-1.0.a \
-            -DLibUsb-1.0_INCLUDE_DIR=$GITHUB_WORKSPACE/usbx/include/libusb-1.0 \
-            -DLibUsb-1.0_LIBRARY=$GITHUB_WORKSPACE/usbx/lib/libusb-1.0.a \
-            -D"LIBUSB-1.0_INCLUDE_DIR=$GITHUB_WORKSPACE/usbx/include/libusb-1.0" \
-            -D"LIBUSB-1.0_LIBRARY=$GITHUB_WORKSPACE/usbx/lib/libusb-1.0.a"
-          cmake --build b -j4
-          cp b/bin/heimdall ../heimdall
-          lipo -info ../heimdall
-      - name: Intel Python via x86_64 translation layer
-        run: |
-          curl -L -o /tmp/py.pkg https://www.python.org/ftp/python/3.12.10/python-3.12.10-macos11.pkg
-          sudo installer -pkg /tmp/py.pkg -target /
-          PY=/Library/Frameworks/Python.framework/Versions/3.12/bin/python3
-          arch -x86_64 $PY -m venv .venvx
-          arch -x86_64 .venvx/bin/python -m pip install -q pyinstaller pillow
-      - name: Icon + PyInstaller x86_64
-        run: |
-          mkdir -p icon.iconset
-          arch -x86_64 .venvx/bin/python - <<'I'
-          from PIL import Image,ImageDraw
-          im=Image.new('RGB',(512,512),'#07090F')
-          d=ImageDraw.Draw(im)
-          d.rectangle([80,80,432,432],outline='#0088FF',width=16)
-          d.line([140,140,372,372],fill='#00F0FF',width=24)
-          im.save('icon.png')
-          I
-          sips -z 512 512 icon.png --out icon.iconset/icon_512x512.png || true
-          cp icon.png icon.iconset/icon_512x512@2x.png || true
-          iconutil -c icns icon.iconset || true
-          ICONARG=""
-          [ -f icon.icns ] && ICONARG="--icon=icon.icns"
+      - run: python3 -c "import re;p='h/heimdall/source/BridgeManager.cpp';s=open(p,errors='ignore').read();s=re.sub(r'([ \t]*)libusb_claim_interface\(',r'\1libusb_set_auto_detach_kernel_driver(deviceHandle, 1);\n\1libusb_claim_interface(',s,count=1);open(p,'w').write(s)"
+      - run: cd h && export PKG_CONFIG_PATH=$GITHUB_WORKSPACE/usbx/lib/pkgconfig && cmake -B b -DDISABLE_FRONTEND=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_C_FLAGS="-arch x86_64" -DCMAKE_CXX_FLAGS="-arch x86_64" -DLIBUSB_INCLUDE_DIR=$GITHUB_WORKSPACE/usbx/include/libusb-1.0 -DLIBUSB_LIBRARY=$GITHUB_WORKSPACE/usbx/lib/libusb-1.0.a -D"LIBUSB-1.0_INCLUDE_DIR=$GITHUB_WORKSPACE/usbx/include/libusb-1.0" -D"LIBUSB-1.0_LIBRARY=$GITHUB_WORKSPACE/usbx/lib/libusb-1.0.a" && cmake --build b -j4 && cp b/bin/heimdall ../heimdall
+      - run: curl -L -o /tmp/py.pkg https://www.python.org/ftp/python/3.12.10/python-3.12.10-macos11.pkg && sudo installer -pkg /tmp/py.pkg -target / && arch -x86_64 /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 -m venv .venvx && arch -x86_64 .venvx/bin/python -m pip install -q pyinstaller pillow
+      - run: |
+          arch -x86_64 .venvx/bin/python -c "from PIL import Image,ImageDraw as D;i=Image.new('RGB',(512,512),'#07090F');d=D.Draw(i);d.rectangle([80,80,432,432],outline='#0088FF',width=16);d.line([140,140,372,372],fill='#00F0FF',width=24);i.save('icon.png')"
+          sips -s format icns icon.png --out icon.icns || true
+          ICONARG=""; [ -f icon.icns ] && ICONARG="--icon=icon.icns"
           arch -x86_64 .venvx/bin/pyinstaller --onefile $ICONARG --add-binary "heimdall:." lokeflash.py
       - uses: actions/upload-artifact@v4
         with: {name: m1, path: dist/lokeflash}
-
   build_macos_arm64:
     runs-on: macos-latest
     timeout-minutes: 60
@@ -404,42 +345,18 @@ jobs:
         with: {name: p}
       - run: brew install cmake libusb pkg-config
       - run: git clone --depth 1 https://github.com/Benjamin-Dobell/Heimdall.git h
-      - name: Patch BridgeManager via python
-        run: |
-          python3 - <<'P'
-          p='h/heimdall/source/BridgeManager.cpp'
-          lines=open(p,encoding='utf-8',errors='ignore').read().split('\n')
-          out=[];done=False
-          for ln in lines:
-              if not done and 'libusb_claim_interface(' in ln:
-                  out.append(ln[:len(ln)-len(ln.lstrip())]+'libusb_set_auto_detach_kernel_driver(deviceHandle, 1);')
-                  done=True
-              out.append(ln)
-          open(p,'w').write('\n'.join(out))
-          print('patched:',done)
-          P
+      - run: python3 -c "import re;p='h/heimdall/source/BridgeManager.cpp';s=open(p,errors='ignore').read();s=re.sub(r'([ \t]*)libusb_claim_interface\(',r'\1libusb_set_auto_detach_kernel_driver(deviceHandle, 1);\n\1libusb_claim_interface(',s,count=1);open(p,'w').write(s)"
       - run: cd h && cmake -B b -DDISABLE_FRONTEND=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 && cmake --build b -j4 && cp b/bin/heimdall ../heimdall
-      - name: Icon + PyInstaller
-        run: |
+      - run: |
           python3 -m venv .venv
           ./.venv/bin/pip install -q pyinstaller pillow
-          ./.venv/bin/python - <<'I'
-          from PIL import Image,ImageDraw
-          im=Image.new('RGB',(512,512),'#07090F')
-          d=ImageDraw.Draw(im)
-          d.rectangle([80,80,432,432],outline='#0088FF',width=16)
-          d.line([140,140,372,372],fill='#00F0FF',width=24)
-          im.save('icon.png')
-          I
-          mkdir -p icon.iconset
-          sips -z 512 512 icon.png --out icon.iconset/icon_512x512.png || true
-          cp icon.png icon.iconset/icon_512x512@2x.png || true
-          iconutil -c icns icon.iconset || true
-          ICONARG=""
-          [ -f icon.icns ] && ICONARG="--icon=icon.icns"
+          ./.venv/bin/python -c "from PIL import Image,ImageDraw as D;i=Image.new('RGB',(512,512),'#07090F');d=D.Draw(i);d.rectangle([80,80,432,432],outline='#0088FF',width=16);d.line([140,140,372,372],fill='#00F0FF',width=24);i.save('icon.png')"
+          sips -s format icns icon.png --out icon.icns || true
+          ICONARG=""; [ -f icon.icns ] && ICONARG="--icon=icon.icns"
           ./.venv/bin/pyinstaller --onefile $ICONARG --add-binary "heimdall:." lokeflash.py
       - uses: actions/upload-artifact@v4
-        with: {name: m2, path: dist/lokeflash}  build_linux_x64:
+        with: {name: m2, path: dist/lokeflash}
+  build_linux_x64:
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     needs: [get_version, prepare]
@@ -450,22 +367,9 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y cmake build-essential libusb-1.0-0-dev zlib1g-dev python3-pip
       - run: git clone --depth 1 https://github.com/Benjamin-Dobell/Heimdall.git h
       - run: cd h && cmake -B b -DDISABLE_FRONTEND=ON -DCMAKE_BUILD_TYPE=Release && cmake --build b -j4 && cp b/bin/heimdall ../heimdall
-      - name: PyInstaller Linux
-        run: |
-          python3 -m pip install -q pyinstaller pillow
-          export PATH=$PATH:$HOME/.local/bin
-          python3 - <<'I'
-          from PIL import Image,ImageDraw
-          im=Image.new('RGB',(512,512),'#07090F')
-          d=ImageDraw.Draw(im)
-          d.rectangle([80,80,432,432],outline='#0088FF',width=16)
-          d.line([140,140,372,372],fill='#00F0FF',width=24)
-          im.save('icon.png')
-          I
-          pyinstaller --onefile --add-binary "heimdall:." lokeflash.py
+      - run: python3 -m pip install -q pyinstaller pillow && export PATH=$PATH:$HOME/.local/bin && pyinstaller --onefile --add-binary "heimdall:." lokeflash.py
       - uses: actions/upload-artifact@v4
         with: {name: l1, path: dist/lokeflash}
-
   build_windows_x64:
     runs-on: windows-latest
     timeout-minutes: 60
@@ -474,22 +378,10 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with: {name: p}
-      - name: Clone and patch via Git Bash
-        shell: bash
+      - shell: bash
         run: |
           git clone --depth 1 https://github.com/Benjamin-Dobell/Heimdall.git h
-          python - <<'P'
-          p='h/heimdall/source/BridgeManager.cpp'
-          lines=open(p,encoding='utf-8',errors='ignore').read().split('\n')
-          out=[];done=False
-          for ln in lines:
-              if not done and 'libusb_claim_interface(' in ln:
-                  out.append(ln[:len(ln)-len(ln.lstrip())]+'libusb_set_auto_detach_kernel_driver(deviceHandle, 1);')
-                  done=True
-              out.append(ln)
-          open(p,'w').write('\n'.join(out))
-          print('patched:',done)
-          P
+          python -c "import re;p='h/heimdall/source/BridgeManager.cpp';s=open(p,errors='ignore').read();s=re.sub(r'([ \t]*)libusb_claim_interface\(',r'\1libusb_set_auto_detach_kernel_driver(deviceHandle, 1);\n\1libusb_claim_interface(',s,count=1);open(p,'w').write(s)"
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
@@ -502,39 +394,32 @@ jobs:
             mingw-w64-ucrt-x86_64-zlib
       - shell: msys2 {0}
         run: cd h && cmake -G Ninja -B b -DDISABLE_FRONTEND=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS="-static" && cmake --build b && cp b/bin/heimdall.exe ../heimdall.exe
-      - name: Icon + PyInstaller native Python
-        shell: pwsh
+      - shell: pwsh
         run: |
           python -m pip install -q --upgrade pip pyinstaller pillow
-          python -c "from PIL import Image,ImageDraw; im=Image.new('RGB',(512,512),'#07090F'); d=ImageDraw.Draw(im); d.rectangle([80,80,432,432],outline='#0088FF',width=16); d.line([140,140,372,372],fill='#00F0FF',width=24); im.save('icon.ico',sizes=[(16,16),(32,32),(48,48),(256,256)])"
+          python -c "from PIL import Image,ImageDraw as D;i=Image.new('RGB',(512,512),'#07090F');d=D.Draw(i);d.rectangle([80,80,432,432],outline='#0088FF',width=16);d.line([140,140,372,372],fill='#00F0FF',width=24);i.save('icon.ico',sizes=[(16,16),(32,32),(48,48),(256,256)])"
           python -m PyInstaller --onefile --icon=icon.ico --add-binary "heimdall.exe;." lokeflash.py
       - uses: actions/upload-artifact@v4
         with: {name: w1, path: dist/lokeflash.exe}
-
   publish_release:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: [get_version, build_macos_intel, build_macos_arm64, build_linux_x64, build_windows_x64]
-    if: "always() && !cancelled() && needs.prepare.result == 'success' && (github.event_name == 'push' || github.event.inputs.publish_release == 'true') && (needs.build_macos_intel.result == 'success' || needs.build_macos_intel.result == 'skipped') && (needs.build_macos_arm64.result == 'success' || needs.build_macos_arm64.result == 'skipped') && (needs.build_linux_x64.result == 'success' || needs.build_linux_x64.result == 'skipped') && (needs.build_windows_x64.result == 'success' || needs.build_windows_x64.result == 'skipped') && (needs.build_macos_intel.result == 'success' || needs.build_macos_arm64.result == 'success' || needs.build_linux_x64.result == 'success' || needs.build_windows_x64.result == 'success')"
+    if: "always() && !cancelled() && needs.prepare.result == 'success' && (github.event_name == 'push' || github.event.inputs.publish_release == 'true') && (needs.build_macos_intel.result == 'success' || needs.build_macos_intel.result == 'skipped') && (needs.build_macos_arm64.result == 'success' || needs.build_macos_arm64.result == 'skipped') && (needs.build_linux_x64.result == 'success' || needs.build_linux_x64.result == 'skipped') && (needs.build_windows_x64.result == 'success' || needs.build_windows_x64.result == 'skipped')"
     steps:
       - uses: actions/download-artifact@v4
         continue-on-error: true
       - run: |
           mkdir -p r
-          cp m1/lokeflash r/LokeFlash-macos-intel || true
-          cp m2/lokeflash r/LokeFlash-macos-arm64 || true
-          cp l1/lokeflash r/LokeFlash-linux-x64 || true
-          cp w1/lokeflash.exe r/LokeFlash-windows-x64.exe || true
-          chmod +x r/* || true
+          for a in m1:LokeFlash-macos-intel m2:LokeFlash-macos-arm64 l1:LokeFlash-linux-x64; do cp ${a%%:*}/lokeflash r/${a##*:} 2>/dev/null || true; done
+          cp w1/lokeflash.exe r/LokeFlash-windows-x64.exe 2>/dev/null || true
+          chmod +x r/* 2>/dev/null || true
       - uses: softprops/action-gh-release@v1
         if: hashFiles('r/*') != ''
         with:
           tag_name: ${{ needs.get_version.outputs.APP_VERSION }}
           name: LokeFlash ${{ needs.get_version.outputs.APP_VERSION }}
-          body: |
-            LokeFlash — Download Mode (Loke Protocol).
-            Neutral naming: BL, AP, CP, CSC.
-            UI languages: Russian, English, Japanese, Chinese.
+          body: LokeFlash - Download Mode (Loke Protocol). UI: ru, en, ja, zh.
           files: r/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
