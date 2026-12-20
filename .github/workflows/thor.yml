@@ -20,6 +20,7 @@ permissions:
 jobs:
   get_version:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       APP_VERSION: ${{ steps.v.outputs.APP_VERSION }}
     steps:
@@ -40,6 +41,7 @@ jobs:
 
   prepare:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: get_version
     steps:
       - uses: actions/checkout@v4
@@ -86,8 +88,8 @@ jobs:
              tk.Button(w,text='📁',command=lambda x=v:s.pick(x),bg=s.c['b'],fg='#000',relief='flat').pack(side='right')
             opt=tk.Frame(f1,bg=s.c['bg']);opt.pack(fill='x',pady=2)
             s.reboot=tk.BooleanVar(value=True);s.repart=tk.BooleanVar()
-            tk.Checkbutton(opt,text='Auto-Reboot',variable=s.reboot,bg=s.c['bg'],fg=s.c['t'],selectcolor=s.c['card']).pack(side='left')
-            tk.Checkbutton(opt,text='Repartition',variable=s.repart,bg=s.c['bg'],fg=s.c['t'],selectcolor=s.c['card']).pack(side='left',padx=6)
+            tk.Checkbutton(opt,text='Auto-Reboot',variable=s.reboot,bg=s.c['bg'],fg=s.c['t'],selectcolor=s.c['card']).pack(side='left',padx=5)
+            tk.Checkbutton(opt,text='Repartition',variable=s.repart,bg=s.c['bg'],fg=s.c['t'],selectcolor=s.c['card']).pack(side='left')
             tk.Button(opt,text='vbmeta_disabled',command=s.vbmeta,bg=s.c['card'],fg=s.c['c'],relief='flat').pack(side='right')
             dyn=tk.LabelFrame(f1,text='Dynamic Slot Queue',bg=s.c['card'],fg=s.c['b']);dyn.pack(fill='both',expand=1,pady=4)
             s.dyn=tk.Frame(dyn,bg=s.c['card']);s.dyn.pack(fill='both',expand=1)
@@ -97,6 +99,9 @@ jobs:
             s.theme=ttk.Combobox(f2,values=['Electric Blue','Neon Cyan','Matrix Green','Crimson'],state='readonly')
             s.theme.set(s.cfg.get('theme','Electric Blue'));s.theme.pack()
             s.theme.bind('<<ComboboxSelected>>',lambda e:s.set_theme())
+            tk.Label(f2,text='Font size',bg=s.c['bg'],fg=s.c['t']).pack(pady=4)
+            s.fsize=ttk.Combobox(f2,values=[9,10,11,12,14],state='readonly');s.fsize.set(s.cfg.get('font_size',10));s.fsize.pack()
+            s.fsize.bind('<<ComboboxSelected>>',lambda e:s.set_theme())
             bottom=tk.Frame(s.r,bg=s.c['bg']);bottom.pack(fill='x',padx=8,pady=4)
             s.txt=tk.Text(bottom,height=8,bg='#000',fg=s.c['c'],relief='flat');s.txt.pack(side='left',fill='both',expand=1)
             btns=tk.Frame(bottom,bg=s.c['bg']);btns.pack(side='right',fill='y')
@@ -276,7 +281,7 @@ jobs:
             base=getattr(sys,'_MEIPASS',os.path.abspath('.'))
             return os.path.join(base,'heimdall.exe' if os.name=='nt' else 'heimdall')
            def set_theme(s):
-            s.cfg['theme']=s.theme.get();s.sv();s.log('Theme: '+s.theme.get(),'b')
+            s.cfg['theme']=s.theme.get();s.cfg['font_size']=int(s.fsize.get());s.sv();s.log('Theme: '+s.theme.get()+' size '+str(s.cfg['font_size']),'b')
            def update(s):
             try:
              req=urllib.request.Request('https://api.github.com/repos/'+REPO+'/releases/latest',headers={'User-Agent':'Thor Flasher'})
@@ -296,7 +301,8 @@ jobs:
           name: p
           path: thor_flasher.py  # PART 2/2
   build_macos_intel:
-    runs-on: macos-14
+    runs-on: macos-latest
+    timeout-minutes: 60
     needs: [get_version, prepare]
     if: "github.event_name == 'push' || github.event.inputs.target_os == 'all' || github.event.inputs.target_os == 'macos-intel'"
     steps:
@@ -353,7 +359,8 @@ jobs:
         with: {name: m1, path: dist/thor_flasher}
 
   build_macos_arm64:
-    runs-on: macos-14
+    runs-on: macos-latest
+    timeout-minutes: 60
     needs: [get_version, prepare]
     if: "github.event_name == 'push' || github.event.inputs.target_os == 'all' || github.event.inputs.target_os == 'macos-arm64'"
     steps:
@@ -387,6 +394,7 @@ jobs:
 
   build_linux_x64:
     runs-on: ubuntu-22.04
+    timeout-minutes: 60
     needs: [get_version, prepare]
     if: "github.event_name == 'push' || github.event.inputs.target_os == 'all' || github.event.inputs.target_os == 'linux-x64'"
     steps:
@@ -398,6 +406,7 @@ jobs:
       - name: PyInstaller (no --icon on Linux)
         run: |
           python3 -m pip install -q pyinstaller pillow
+          export PATH=$PATH:$HOME/.local/bin
           python3 - <<'I'
           from PIL import Image,ImageDraw
           im=Image.new('RGB',(512,512),'#07090F')
@@ -412,11 +421,17 @@ jobs:
 
   build_windows_x64:
     runs-on: windows-latest
+    timeout-minutes: 60
     needs: [get_version, prepare]
     if: "github.event_name == 'push' || github.event.inputs.target_os == 'all' || github.event.inputs.target_os == 'windows-x64'"
     steps:
       - uses: actions/download-artifact@v4
         with: {name: p}
+      - name: Clone and patch (Git Bash, not MSYS2)
+        shell: bash
+        run: |
+          git clone --depth 1 https://github.com/Benjamin-Dobell/Heimdall.git h
+          sed -i 's/libusb_claim_interface(deviceHandle, 0);/libusb_set_auto_detach_kernel_driver(deviceHandle, 1);\n\tlibusb_claim_interface(deviceHandle, 0);/' h/heimdall/source/BridgeManager.cpp || true
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
@@ -427,10 +442,6 @@ jobs:
             mingw-w64-ucrt-x86_64-make
             mingw-w64-ucrt-x86_64-libusb
             mingw-w64-ucrt-x86_64-zlib
-      - shell: msys2 {0}
-        run: git clone --depth 1 https://github.com/Benjamin-Dobell/Heimdall.git h
-      - shell: msys2 {0}
-        run: sed -i 's/libusb_claim_interface(deviceHandle, 0);/libusb_set_auto_detach_kernel_driver(deviceHandle, 1);\n\tlibusb_claim_interface(deviceHandle, 0);/' h/heimdall/source/BridgeManager.cpp || true
       - shell: msys2 {0}
         run: cd h && cmake -G "MSYS Makefiles" -B b -DDISABLE_FRONTEND=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS="-static" && cmake --build b -j4 && cp b/bin/heimdall.exe ../heimdall.exe
       - name: Icon + PyInstaller (native Python)
@@ -444,6 +455,7 @@ jobs:
 
   publish_release:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     needs: [get_version, build_macos_intel, build_macos_arm64, build_linux_x64, build_windows_x64]
     if: "always() && !cancelled() && needs.prepare.result == 'success' && (github.event_name == 'push' || github.event.inputs.publish_release == 'true') && (needs.build_macos_intel.result == 'success' || needs.build_macos_intel.result == 'skipped') && (needs.build_macos_arm64.result == 'success' || needs.build_macos_arm64.result == 'skipped') && (needs.build_linux_x64.result == 'success' || needs.build_linux_x64.result == 'skipped') && (needs.build_windows_x64.result == 'success' || needs.build_windows_x64.result == 'skipped') && (needs.build_macos_intel.result == 'success' || needs.build_macos_arm64.result == 'success' || needs.build_linux_x64.result == 'success' || needs.build_windows_x64.result == 'success')"
     steps:
