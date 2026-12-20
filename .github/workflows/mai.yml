@@ -1,0 +1,146 @@
+name: Build & Release
+on:
+  push:
+    paths:
+      - 'mjolnir.py'
+      - '.github/workflows/build-release.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  get_version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      APP_VERSION: ${{ steps.v.outputs.APP_VERSION }}
+    steps:
+      - id: v
+        shell: python
+        run: |
+          import os
+          v='v1.0.'+str(int(os.environ.get('GITHUB_RUN_NUMBER','1')))
+          open(os.environ['GITHUB_OUTPUT'],'a').write('APP_VERSION='+v+'\n')
+  build_macos_intel:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    needs: get_version
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install cmake pkg-config autoconf automake libtool dylibbundler
+      - run: git clone --depth 1 https://github.com/libusb/libusb.git lusbx && cd lusbx && ./autogen.sh && ./configure --host=x86_64-apple-darwin --disable-shared --enable-static CC="cc -arch x86_64" CXX="c++ -arch x86_64" --prefix=$GITHUB_WORKSPACE/usbx && make -j4 && make install
+      - run: git clone --depth 1 https://github.com/Benjamin-Dobell/Heimdall.git h
+      - run: python3 -c "import re;p='h/heimdall/source/BridgeManager.cpp';s=open(p,errors='ignore').read();s=re.sub(r'([ \t]*)libusb_claim_interface\(',r'\1libusb_set_auto_detach_kernel_driver(deviceHandle, 1);\n\1libusb_claim_interface(',s,count=1);open(p,'w').write(s)"
+      - run: cd h && export PKG_CONFIG_PATH=$GITHUB_WORKSPACE/usbx/lib/pkgconfig && cmake -B b -DDISABLE_FRONTEND=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_C_FLAGS="-arch x86_64" -DCMAKE_CXX_FLAGS="-arch x86_64" -DCMAKE_EXE_LINKER_FLAGS="-arch x86_64 -framework CoreFoundation -framework IOKit -framework Security" -DLIBUSB_INCLUDE_DIR=$GITHUB_WORKSPACE/usbx/include/libusb-1.0 -DLIBUSB_LIBRARY=$GITHUB_WORKSPACE/usbx/lib/libusb-1.0.a -D"LIBUSB-1.0_INCLUDE_DIR=$GITHUB_WORKSPACE/usbx/include/libusb-1.0" -D"LIBUSB-1.0_LIBRARY=$GITHUB_WORKSPACE/usbx/lib/libusb-1.0.a" && cmake --build b -j4 && cp b/bin/heimdall ../heimdall
+      - name: Bundle libusb dylib
+        run: |
+          DY=$(otool -L heimdall | grep -o '/.*libusb-1\.0\..*dylib' | head -1)
+          if [ -n "$DY" ]; then cp "$DY" libusb-1.0.dylib; install_name_tool -change "$DY" @executable_path/libusb-1.0.dylib heimdall; fi
+          chmod +x heimdall
+      - run: curl -L -o /tmp/py.pkg https://www.python.org/ftp/python/3.12.10/python-3.12.10-macos11.pkg && sudo installer -pkg /tmp/py.pkg -target / && arch -x86_64 /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 -m venv .venvx && arch -x86_64 .venvx/bin/python -m pip install -q pyinstaller pillow lz4
+      - run: |
+          arch -x86_64 .venvx/bin/python -c "from PIL import Image,ImageDraw as D;i=Image.new('RGB',(512,512),'#07090F');d=D.Draw(i);d.rectangle([80,80,432,432],outline='#0088FF',width=16);d.line([140,140,372,372],fill='#00F0FF',width=24);i.save('icon.png')"
+          sips -s format icns icon.png --out icon.icns || true
+          ICONARG=""; [ -f icon.icns ] && ICONARG="--icon=icon.icns"
+          EXTRA=""; [ -f libusb-1.0.dylib ] && EXTRA="--add-binary libusb-1.0.dylib:."
+          arch -x86_64 .venvx/bin/pyinstaller --onefile $ICONARG --add-binary "heimdall:." $EXTRA mjolnir.py
+          chmod +x dist/mjolnir
+      - uses: actions/upload-artifact@v4
+        with: {name: m1, path: dist/mjolnir}
+  build_macos_arm64:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    needs: get_version
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install cmake pkg-config autoconf automake libtool dylibbundler
+      - run: git clone --depth 1 https://github.com/libusb/libusb.git lusbx && cd lusbx && ./autogen.sh && ./configure --host=aarch64-apple-darwin --disable-shared --enable-static CC="cc -arch arm64" CXX="c++ -arch arm64" --prefix=$GITHUB_WORKSPACE/usbx && make -j4 && make install
+      - run: git clone --depth 1 https://github.com/Benjamin-Dobell/Heimdall.git h
+      - run: python3 -c "import re;p='h/heimdall/source/BridgeManager.cpp';s=open(p,errors='ignore').read();s=re.sub(r'([ \t]*)libusb_claim_interface\(',r'\1libusb_set_auto_detach_kernel_driver(deviceHandle, 1);\n\1libusb_claim_interface(',s,count=1);open(p,'w').write(s)"
+      - run: cd h && export PKG_CONFIG_PATH=$GITHUB_WORKSPACE/usbx/lib/pkgconfig && cmake -B b -DDISABLE_FRONTEND=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_C_FLAGS="-arch arm64" -DCMAKE_CXX_FLAGS="-arch arm64" -DCMAKE_EXE_LINKER_FLAGS="-arch arm64 -framework CoreFoundation -framework IOKit -framework Security" -DLIBUSB_INCLUDE_DIR=$GITHUB_WORKSPACE/usbx/include/libusb-1.0 -DLIBUSB_LIBRARY=$GITHUB_WORKSPACE/usbx/lib/libusb-1.0.a -D"LIBUSB-1.0_INCLUDE_DIR=$GITHUB_WORKSPACE/usbx/include/libusb-1.0" -D"LIBUSB-1.0_LIBRARY=$GITHUB_WORKSPACE/usbx/lib/libusb-1.0.a" && cmake --build b -j4 && cp b/bin/heimdall ../heimdall
+      - name: Bundle libusb dylib
+        run: |
+          DY=$(otool -L heimdall | grep -o '/.*libusb-1\.0\..*dylib' | head -1)
+          if [ -n "$DY" ]; then cp "$DY" libusb-1.0.dylib; install_name_tool -change "$DY" @executable_path/libusb-1.0.dylib heimdall; fi
+          chmod +x heimdall
+      - run: |
+          python3 -m venv .venv
+          ./.venv/bin/pip install -q pyinstaller pillow lz4
+          ./.venv/bin/python -c "from PIL import Image,ImageDraw as D;i=Image.new('RGB',(512,512),'#07090F');d=D.Draw(i);d.rectangle([80,80,432,432],outline='#0088FF',width=16);d.line([140,140,372,372],fill='#00F0FF',width=24);i.save('icon.png')"
+          sips -s format icns icon.png --out icon.icns || true
+          ICONARG=""; [ -f icon.icns ] && ICONARG="--icon=icon.icns"
+          EXTRA=""; [ -f libusb-1.0.dylib ] && EXTRA="--add-binary libusb-1.0.dylib:."
+          ./.venv/bin/pyinstaller --onefile $ICONARG --add-binary "heimdall:." $EXTRA mjolnir.py
+          chmod +x dist/mjolnir
+      - uses: actions/upload-artifact@v4
+        with: {name: m2, path: dist/mjolnir}
+  build_linux_x64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    needs: get_version
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y cmake build-essential libusb-1.0-0-dev zlib1g-dev python3-pip zip
+      - run: git clone --depth 1 https://github.com/Benjamin-Dobell/Heimdall.git h
+      - run: cd h && cmake -B b -DDISABLE_FRONTEND=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_EXE_LINKER_FLAGS="-static-libgcc -static-libstdc++" && cmake --build b -j4 && cp b/bin/heimdall ../heimdall && chmod +x ../heimdall
+      - run: ldd heimdall || true
+      - run: python3 -m pip install -q pyinstaller pillow lz4 && export PATH=$PATH:$HOME/.local/bin && pyinstaller --onefile --add-binary "heimdall:." mjolnir.py && chmod +x dist/mjolnir
+      - uses: actions/upload-artifact@v4
+        with: {name: l1, path: dist/mjolnir}
+  build_windows_x64:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    needs: get_version
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: |
+          git clone --depth 1 https://github.com/Benjamin-Dobell/Heimdall.git h
+          python -c "import re;p='h/heimdall/source/BridgeManager.cpp';s=open(p,errors='ignore').read();s=re.sub(r'([ \t]*)libusb_claim_interface\(',r'\1libusb_set_auto_detach_kernel_driver(deviceHandle, 1);\n\1libusb_claim_interface(',s,count=1);open(p,'w').write(s)"
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-libusb
+            mingw-w64-ucrt-x86_64-zlib
+      - shell: msys2 {0}
+        run: cd h && cmake -G Ninja -B b -DDISABLE_FRONTEND=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_EXE_LINKER_FLAGS="-static" && cmake --build b && cp b/bin/heimdall.exe ../heimdall.exe
+      - shell: pwsh
+        run: |
+          python -m pip install -q --upgrade pip pyinstaller pillow lz4
+          python -c "from PIL import Image,ImageDraw as D;i=Image.new('RGB',(512,512),'#07090F');d=D.Draw(i);d.rectangle([80,80,432,432],outline='#0088FF',width=16);d.line([140,140,372,372],fill='#00F0FF',width=24);i.save('icon.ico',sizes=[(16,16),(32,32),(48,48),(256,256)])"
+          python -m PyInstaller --onefile --noconsole --icon=icon.ico --add-binary "heimdall.exe;." mjolnir.py
+      - uses: actions/upload-artifact@v4
+        with: {name: w1, path: dist/mjolnir.exe}
+  publish_release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [get_version, build_macos_intel, build_macos_arm64, build_linux_x64, build_windows_x64]
+    if: "always() && !cancelled() && (needs.build_macos_intel.result == 'success' || needs.build_macos_intel.result == 'skipped') && (needs.build_macos_arm64.result == 'success' || needs.build_macos_arm64.result == 'skipped') && (needs.build_linux_x64.result == 'success' || needs.build_linux_x64.result == 'skipped') && (needs.build_windows_x64.result == 'success' || needs.build_windows_x64.result == 'skipped')"
+    steps:
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+      - run: |
+          sudo apt-get install -y zip || true
+          mkdir -p r
+          for a in m1:Mjolnir-macos-intel m2:Mjolnir-macos-arm64 l1:Mjolnir-linux-x64; do cp ${a%%:*}/mjolnir r/${a##*:} 2>/dev/null || true; done
+          cp w1/mjolnir.exe r/Mjolnir-windows-x64.exe 2>/dev/null || true
+          chmod +x r/Mjolnir-macos-intel r/Mjolnir-macos-arm64 r/Mjolnir-linux-x64 2>/dev/null || true
+          cd r
+          zip -q -X Mjolnir-macos-intel.zip Mjolnir-macos-intel || true
+          zip -q -X Mjolnir-macos-arm64.zip Mjolnir-macos-arm64 || true
+          zip -q -X Mjolnir-linux-x64.zip Mjolnir-linux-x64 || true
+          zip -q -X Mjolnir-windows-x64.zip Mjolnir-windows-x64.exe || true
+      - uses: softprops/action-gh-release@v2
+        if: hashFiles('r/*.zip') != ''
+        with:
+          tag_name: ${{ needs.get_version.outputs.APP_VERSION }}
+          name: Mjolnir ${{ needs.get_version.outputs.APP_VERSION }}
+          body: "Mjolnir - Download Mode (Loke Protocol). Pre-flight anti-brick, PIT dump, progress bar, plugins, themes. UI: ru, en, ja, zh."
+          files: r/*.zip
+          make_latest: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
