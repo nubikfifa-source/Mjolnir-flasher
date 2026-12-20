@@ -39,7 +39,8 @@ jobs:
     needs: get_version
     steps:
       - uses: actions/checkout@v4
-      - run: |
+      - name: Write mjolnir.py part 1
+        run: |
           cat > mjolnir.py <<'PY'
           #!/usr/bin/env python3
           """
@@ -198,6 +199,10 @@ jobs:
             p=filedialog.asksaveasfilename(defaultextension='.log')
             if p:
              open(p,'w').write(s.txt.get('1.0','end'))
+          PY
+      - name: Write mjolnir.py part 2
+        run: |
+          cat >> mjolnir.py <<'PY'
            def ui(s):
             s.hdr=tk.Frame(s,bg=s.th['bg']);s.hdr.pack(fill='x')
             tk.Label(s.hdr,text='⚡ '+APP+' '+VER,fg=s.th['accent2'],bg=s.th['bg'],font=s.fnt(14,'bold')).pack(side='left',padx=12,pady=6)
@@ -624,6 +629,7 @@ jobs:
           if __name__=='__main__':
            main()
           PY
+      - run: |
           sed -i "s/{{APP_VERSION}}/${{ needs.get_version.outputs.APP_VERSION }}/g" mjolnir.py
           sed -i "s|{{GITHUB_REPOSITORY}}|${{ github.repository }}|g" mjolnir.py
           python3 -m py_compile mjolnir.py
