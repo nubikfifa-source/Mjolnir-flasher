@@ -3,6 +3,7 @@
 mjolnir.py - desktop flash station for Download Mode (Loke) devices.
 author: nubikfifa, MIT
 changelog:
+  0.5.2  fixed ttk bg/fg TclError via ttk.Style(), full dark theme support
   0.5.1  osascript for download-pit, fix_mac cmdline, per-os open folder,
          rebuild keeps PIT/repart/post, static libusb on arm64
   0.5.0  pre-flight anti-brick, per-partition progress, PIT dump, md5 guard,
@@ -15,7 +16,7 @@ try:
     import lz4.frame as LZF
 except Exception:
     LZF=None
-APP='Mjolnir';VER='0.5.1'
+APP='Mjolnir';VER='0.5.2'
 REPO='nubikfifa-source/mjolnir'
 CFGDIR=os.path.join(os.environ.get('APPDATA',os.path.expanduser('~/.config')),'mjolnir')
 CFG=os.path.join(CFGDIR,'station.json')
@@ -93,6 +94,7 @@ class Station(tk.Tk):
   s.title(APP+' '+VER+' | Download Mode (Loke Protocol)')
   s.geometry('960x760');s.configure(bg=s.th['bg'])
   s.protocol('WM_DELETE_WINDOW',s.on_close)
+  s.apply_style()
   s.plugins=s.load_plugins()
   s.ui()
   for fn,m in s.plugins:
@@ -102,6 +104,18 @@ class Station(tk.Tk):
     except Exception as e:
      s.log('plugin %s startup: %s'%(fn,e),'warn')
   s.os_check();s.pulse();s.poll()
+ def apply_style(s):
+  st=ttk.Style(s)
+  st.theme_use('default')
+  st.configure('TNotebook',background=s.th['bg'],borderwidth=0)
+  st.configure('TNotebook.Tab',background=s.th['card'],foreground=s.th['text'],padding=[10,5],font=(s.cfg.get('font','Consolas'),10,'bold'))
+  st.map('TNotebook.Tab',background=[('selected',s.th['accent'])],foreground=[('selected','#000')])
+  st.configure('TCombobox',fieldbackground=s.th['bg'],foreground=s.th['text'],background=s.th['card'],arrowcolor=s.th['accent'])
+  st.configure('TProgressbar',troughcolor=s.th['card'],background=s.th['accent2'])
+  st.configure('TCheckbutton',background=s.th['card'],foreground=s.th['text'])
+  st.configure('TScale',background=s.th['bg'])
+  st.configure('TLabel',background=s.th['bg'],foreground=s.th['text'])
+  st.configure('TFrame',background=s.th['bg'])
  def on_close(s):
   for d in s.tmp_dirs:
    shutil.rmtree(d,ignore_errors=True)
@@ -173,7 +187,7 @@ class Station(tk.Tk):
   s.state=tk.Label(bar,text='OFFLINE',fg=s.th['sub'],bg=s.th['bg'],font=s.fnt(10,'bold'));s.state.pack(side='left')
   s.pb=ttk.Progressbar(bar,length=240,mode='determinate');s.pb.pack(side='left',padx=10)
   s.stage=tk.Label(bar,text='',fg=s.th['sub'],bg=s.th['bg'],font=s.fnt(8));s.stage.pack(side='left')
-  s.nb=ttk.Notebook(s,bg=s.th['bg']);s.nb.pack(fill='both',expand=1,padx=8,pady=4)
+  s.nb=ttk.Notebook(s);s.nb.pack(fill='both',expand=1,padx=8,pady=4)
   f1=tk.Frame(s.nb,bg=s.th['bg']);s.nb.add(f1,text=s.tr('tab1'))
   f2=tk.Frame(s.nb,bg=s.th['bg']);s.nb.add(f2,text=s.tr('tab2'))
   c1=s.card(f1,s.tr('classic'))
@@ -526,6 +540,7 @@ class Station(tk.Tk):
    s.th['accent']=s.cfg['accent']
   s.P={'compact':4,'cozy':7,'wide':11}[s.cfg.get('density','cozy')]
   s.R=s.cfg.get('radius',10)
+  s.apply_style()
   for c in s.winfo_children():
    c.destroy()
   s.ui()
