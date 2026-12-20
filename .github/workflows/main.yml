@@ -192,7 +192,7 @@ jobs:
                  pass
              except Exception:
               pass
-             s.log('macOS: xattr -cr and admin execution are used when flashing','c')
+             s.log('macOS: quarantine removal and admin execution are used when flashing','c')
             elif sysname=='Windows':
              s.log('Windows: install WinUSB/libusbK via Zadig for VID 04E8','c')
              tk.Button(s.r,text='Device Manager',command=lambda:subprocess.Popen('devmgmt.msc',shell=True),bg=s.c['card'],fg=s.c['b'],relief='flat').pack(side='bottom')
@@ -296,19 +296,46 @@ jobs:
           name: p
           path: thor_flasher.py  # PART 2/2
   build_macos_intel:
-    runs-on: macos-13
+    runs-on: macos-14
     needs: [get_version, prepare]
     if: "github.event_name == 'push' || github.event.inputs.target_os == 'all' || github.event.inputs.target_os == 'macos-intel'"
     steps:
       - uses: actions/download-artifact@v4
         with: {name: p}
-      - run: brew install cmake libusb pkg-config python3 pillow zlib
-      - run: git clone --depth 1 https://github.com/idoru/Heimdall.git h
-      - run: sed -i '' 's/libusb_claim_interface(deviceHandle, 0);/libusb_set_auto_detach_kernel_driver(deviceHandle, 1);\n\tlibusb_claim_interface(deviceHandle, 0);/' h/heimdall/source/BridgeManager.cpp || true
-      - run: cd h && cmake -B b -DDISABLE_FRONTEND=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64 && cmake --build b && cp b/bin/heimdall ../heimdall
-      - name: Icon + PyInstaller
+      - run: brew install cmake pkg-config autoconf automake libtool
+      - name: Static libusb for x86_64
         run: |
-          python3 - <<'I'
+          git clone --depth 1 https://github.com/libusb/libusb.git lusbx
+          cd lusbx && ./autogen.sh
+          ./configure --host=x86_64-apple-darwin --disable-shared --enable-static CC="cc -arch x86_64" CXX="c++ -arch x86_64" --prefix=$GITHUB_WORKSPACE/usbx
+          make -j4 && make install
+      - run: git clone --depth 1 https://github.com/Benjamin-Dobell/Heimdall.git h
+      - run: sed -i '' 's/libusb_claim_interface(deviceHandle, 0);/libusb_set_auto_detach_kernel_driver(deviceHandle, 1);\n\tlibusb_claim_interface(deviceHandle, 0);/' h/heimdall/source/BridgeManager.cpp || true
+      - name: Build Heimdall x86_64
+        run: |
+          cd h
+          export PKG_CONFIG_PATH=$GITHUB_WORKSPACE/usbx/lib/pkgconfig
+          cmake -B b -DDISABLE_FRONTEND=ON -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=x86_64 \
+            -DCMAKE_C_FLAGS="-arch x86_64" -DCMAKE_CXX_FLAGS="-arch x86_64" \
+            -DLIBUSB_INCLUDE_DIR=$GITHUB_WORKSPACE/usbx/include/libusb-1.0 \
+            -DLIBUSB_LIBRARY=$GITHUB_WORKSPACE/usbx/lib/libusb-1.0.a \
+            -DLibUsb-1.0_INCLUDE_DIR=$GITHUB_WORKSPACE/usbx/include/libusb-1.0 \
+            -DLibUsb-1.0_LIBRARY=$GITHUB_WORKSPACE/usbx/lib/libusb-1.0.a
+          cmake --build b -j4
+          cp b/bin/heimdall ../heimdall
+          lipo -info ../heimdall
+      - name: Intel Python via x86_64 translation layer
+        run: |
+          curl -L -o /tmp/py.pkg https://www.python.org/ftp/python/3.12.10/python-3.12.10-macos11.pkg
+          sudo installer -pkg /tmp/py.pkg -target /
+          PY=/Library/Frameworks/Python.framework/Versions/3.12/bin/python3
+          arch -x86_64 $PY -m venv .venvx
+          arch -x86_64 .venvx/bin/python -m pip install -q pyinstaller pillow
+      - name: Icon + PyInstaller x86_64
+        run: |
+          mkdir -p icon.iconset
+          arch -x86_64 .venvx/bin/python - <<'I'
           from PIL import Image,ImageDraw
           im=Image.new('RGB',(512,512),'#07090F')
           d=ImageDraw.Draw(im)
@@ -316,22 +343,12 @@ jobs:
           d.line([140,140,372,372],fill='#00F0FF',width=24)
           im.save('icon.png')
           I
-          mkdir -p icon.iconset
-          sips -z 16 16 icon.png --out icon.iconset/icon_16x16.png || true
-          sips -z 32 32 icon.png --out icon.iconset/icon_16x16@2x.png || true
-          sips -z 32 32 icon.png --out icon.iconset/icon_32x32.png || true
-          sips -z 64 64 icon.png --out icon.iconset/icon_32x32@2x.png || true
-          sips -z 128 128 icon.png --out icon.iconset/icon_128x128.png || true
-          sips -z 256 256 icon.png --out icon.iconset/icon_128x128@2x.png || true
-          sips -z 256 256 icon.png --out icon.iconset/icon_256x256.png || true
-          sips -z 512 512 icon.png --out icon.iconset/icon_256x256@2x.png || true
           sips -z 512 512 icon.png --out icon.iconset/icon_512x512.png || true
           cp icon.png icon.iconset/icon_512x512@2x.png || true
           iconutil -c icns icon.iconset || true
-          python3 -m pip install pyinstaller || python3 -m pip install --user pyinstaller || true
           ICONARG=""
           [ -f icon.icns ] && ICONARG="--icon=icon.icns"
-          python3 -m PyInstaller --onefile $ICONARG --add-binary "heimdall:." thor_flasher.py
+          arch -x86_64 .venvx/bin/pyinstaller --onefile $ICONARG --add-binary "heimdall:." thor_flasher.py
       - uses: actions/upload-artifact@v4
         with: {name: m1, path: dist/thor_flasher}
 
@@ -342,13 +359,15 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with: {name: p}
-      - run: brew install cmake libusb pkg-config python3 pillow zlib
-      - run: git clone --depth 1 https://github.com/idoru/Heimdall.git h
+      - run: brew install cmake libusb pkg-config
+      - run: git clone --depth 1 https://github.com/Benjamin-Dobell/Heimdall.git h
       - run: sed -i '' 's/libusb_claim_interface(deviceHandle, 0);/libusb_set_auto_detach_kernel_driver(deviceHandle, 1);\n\tlibusb_claim_interface(deviceHandle, 0);/' h/heimdall/source/BridgeManager.cpp || true
-      - run: cd h && cmake -B b -DDISABLE_FRONTEND=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 && cmake --build b && cp b/bin/heimdall ../heimdall
+      - run: cd h && cmake -B b -DDISABLE_FRONTEND=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 && cmake --build b -j4 && cp b/bin/heimdall ../heimdall
       - name: Icon + PyInstaller
         run: |
-          python3 - <<'I'
+          python3 -m venv .venv
+          ./.venv/bin/pip install -q pyinstaller pillow
+          ./.venv/bin/python - <<'I'
           from PIL import Image,ImageDraw
           im=Image.new('RGB',(512,512),'#07090F')
           d=ImageDraw.Draw(im)
@@ -357,21 +376,12 @@ jobs:
           im.save('icon.png')
           I
           mkdir -p icon.iconset
-          sips -z 16 16 icon.png --out icon.iconset/icon_16x16.png || true
-          sips -z 32 32 icon.png --out icon.iconset/icon_16x16@2x.png || true
-          sips -z 32 32 icon.png --out icon.iconset/icon_32x32.png || true
-          sips -z 64 64 icon.png --out icon.iconset/icon_32x32@2x.png || true
-          sips -z 128 128 icon.png --out icon.iconset/icon_128x128.png || true
-          sips -z 256 256 icon.png --out icon.iconset/icon_128x128@2x.png || true
-          sips -z 256 256 icon.png --out icon.iconset/icon_256x256.png || true
-          sips -z 512 512 icon.png --out icon.iconset/icon_256x256@2x.png || true
           sips -z 512 512 icon.png --out icon.iconset/icon_512x512.png || true
           cp icon.png icon.iconset/icon_512x512@2x.png || true
           iconutil -c icns icon.iconset || true
-          python3 -m pip install pyinstaller || python3 -m pip install --user pyinstaller || true
           ICONARG=""
           [ -f icon.icns ] && ICONARG="--icon=icon.icns"
-          python3 -m PyInstaller --onefile $ICONARG --add-binary "heimdall:." thor_flasher.py
+          ./.venv/bin/pyinstaller --onefile $ICONARG --add-binary "heimdall:." thor_flasher.py
       - uses: actions/upload-artifact@v4
         with: {name: m2, path: dist/thor_flasher}
 
@@ -382,11 +392,12 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with: {name: p}
-      - run: sudo apt-get update && sudo apt-get install -y cmake build-essential libusb-1.0-0-dev zlib1g-dev python3-pip python3-pil
-      - run: git clone --depth 1 https://github.com/idoru/Heimdall.git h
-      - run: cd h && cmake -B b -DDISABLE_FRONTEND=ON -DCMAKE_BUILD_TYPE=Release && cmake --build b && cp b/bin/heimdall ../heimdall
-      - name: PyInstaller
+      - run: sudo apt-get update && sudo apt-get install -y cmake build-essential libusb-1.0-0-dev zlib1g-dev python3-pip
+      - run: git clone --depth 1 https://github.com/Benjamin-Dobell/Heimdall.git h
+      - run: cd h && cmake -B b -DDISABLE_FRONTEND=ON -DCMAKE_BUILD_TYPE=Release && cmake --build b -j4 && cp b/bin/heimdall ../heimdall
+      - name: PyInstaller (no --icon on Linux)
         run: |
+          python3 -m pip install -q pyinstaller pillow
           python3 - <<'I'
           from PIL import Image,ImageDraw
           im=Image.new('RGB',(512,512),'#07090F')
@@ -395,8 +406,7 @@ jobs:
           d.line([140,140,372,372],fill='#00F0FF',width=24)
           im.save('icon.png')
           I
-          python3 -m pip install pyinstaller || true
-          python3 -m PyInstaller --onefile --add-binary "heimdall:." thor_flasher.py
+          pyinstaller --onefile --add-binary "heimdall:." thor_flasher.py
       - uses: actions/upload-artifact@v4
         with: {name: l1, path: dist/thor_flasher}
 
@@ -409,28 +419,26 @@ jobs:
         with: {name: p}
       - uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
-          install: mingw-w64-x86_64-cmake mingw-w64-x86_64-gcc mingw-w64-x86_64-libusb mingw-w64-x86_64-zlib mingw-w64-x86_64-python3 mingw-w64-x86_64-python-pip mingw-w64-x86_64-python-pillow
+          install: >-
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-make
+            mingw-w64-ucrt-x86_64-libusb
+            mingw-w64-ucrt-x86_64-zlib
       - shell: msys2 {0}
-        run: git clone --depth 1 https://github.com/idoru/Heimdall.git h
+        run: git clone --depth 1 https://github.com/Benjamin-Dobell/Heimdall.git h
       - shell: msys2 {0}
         run: sed -i 's/libusb_claim_interface(deviceHandle, 0);/libusb_set_auto_detach_kernel_driver(deviceHandle, 1);\n\tlibusb_claim_interface(deviceHandle, 0);/' h/heimdall/source/BridgeManager.cpp || true
       - shell: msys2 {0}
-        run: cd h && cmake -G "MSYS Makefiles" -B b -DDISABLE_FRONTEND=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS="-static" && cmake --build b && cp b/bin/heimdall.exe ../heimdall.exe
-      - shell: msys2 {0}
-        name: Icon + PyInstaller
+        run: cd h && cmake -G "MSYS Makefiles" -B b -DDISABLE_FRONTEND=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS="-static" && cmake --build b -j4 && cp b/bin/heimdall.exe ../heimdall.exe
+      - name: Icon + PyInstaller (native Python)
+        shell: pwsh
         run: |
-          python3 - <<'I'
-          from PIL import Image,ImageDraw
-          im=Image.new('RGB',(512,512),'#07090F')
-          d=ImageDraw.Draw(im)
-          d.rectangle([80,80,432,432],outline='#0088FF',width=16)
-          d.line([140,140,372,372],fill='#00F0FF',width=24)
-          im.save('icon.ico',sizes=[(16,16),(32,32),(48,48),(256,256)])
-          I
-          python3 -m pip install pyinstaller || true
-          python3 -m PyInstaller --onefile --icon=icon.ico --add-binary "$(cygpath -w heimdall.exe);." thor_flasher.py
+          python -m pip install -q --upgrade pip pyinstaller pillow
+          python -c "from PIL import Image,ImageDraw; im=Image.new('RGB',(512,512),'#07090F'); d=ImageDraw.Draw(im); d.rectangle([80,80,432,432],outline='#0088FF',width=16); d.line([140,140,372,372],fill='#00F0FF',width=24); im.save('icon.ico',sizes=[(16,16),(32,32),(48,48),(256,256)])"
+          python -m PyInstaller --onefile --icon=icon.ico --add-binary "heimdall.exe;." thor_flasher.py
       - uses: actions/upload-artifact@v4
         with: {name: w1, path: dist/thor_flasher.exe}
 
