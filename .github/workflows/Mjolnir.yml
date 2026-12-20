@@ -1,0 +1,580 @@
+name: Release Mjolnir
+on:
+  workflow_dispatch:
+    inputs:
+      target_os:
+        type: choice
+        default: all
+        options: [all, macos-intel, macos-arm64, linux-x64, windows-x64]
+      publish_release:
+        type: boolean
+        default: true
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  get_version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      APP_VERSION: ${{ steps.v.outputs.APP_VERSION }}
+    steps:
+      - id: v
+        shell: python
+        run: |
+          import urllib.request,json,re,os
+          r=os.environ.get('GITHUB_REPOSITORY','o/r')
+          try:
+              req=urllib.request.Request('https://api.github.com/repos/'+r+'/releases/latest',headers={'User-Agent':'GA'})
+              t=json.loads(urllib.request.urlopen(req,timeout=10).read()).get('tag_name','v0.0.0')
+          except Exception:
+              t='v0.0.0'
+          m=re.search(r'v(\d+)\.(\d+)\.(\d+)',t)
+          v=('v'+m.group(1)+'.'+m.group(2)+'.'+str(int(m.group(3))+1)) if m else 'v1.0.0'
+          open(os.environ['GITHUB_OUTPUT'],'a').write('APP_VERSION='+v+'\n')
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: get_version
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cat > mjolnir.py <<'PY'
+          #!/usr/bin/env python3
+          """
+          mjolnir.py - desktop flash station for Download Mode (Loke) devices.
+          author: nubikfifa, MIT
+          changelog:
+            0.4.0  plugins, themes, cli (strike/pit/vbmeta/sideload)
+            0.3.2  slot queue, zip/tar autofill, lz4
+          """
+          import tkinter as tk
+          from tkinter import ttk,filedialog,messagebox,colorchooser
+          import os,sys,subprocess,threading,queue,json,zipfile,tarfile,platform,urllib.request,tempfile,datetime,locale,shutil,hashlib,argparse
+          APP='Mjolnir';VER='{{APP_VERSION}}'
+          REPO='{{GITHUB_REPOSITORY}}'
+          CFGDIR=os.path.join(os.environ.get('APPDATA',os.path.expanduser('~/.config')),'mjolnir')
+          CFG=os.path.join(CFGDIR,'station.json')
+          THEMES={
+           'Storm Blue':{'bg':'#07090F','card':'#0E1320','accent':'#0088FF','accent2':'#00F0FF','danger':'#FF0055','ok':'#2BD97C','text':'#E0E6ED','sub':'#7A8699'},
+           'Bifrost Neon':{'bg':'#05060E','card':'#101A33','accent':'#7C4DFF','accent2':'#00E5FF','danger':'#FF3D81','ok':'#00E676','text':'#EAF2FF','sub':'#8FA3C8'},
+           'Vault Amber':{'bg':'#0B0906','card':'#171208','accent':'#FFB300','accent2':'#FFE082','danger':'#FF5252','ok':'#9CCC65','text':'#F5EBD8','sub':'#A08C6A'},
+           'Matrix Green':{'bg':'#030803','card':'#0A140A','accent':'#00C853','accent2':'#B2FF59','danger':'#FF1744','ok':'#00E676','text':'#D8F5D8','sub':'#6F9F6F'},
+           'Crimson Rain':{'bg':'#0A0508','card':'#160B10','accent':'#FF1744','accent2':'#FF8A80','danger':'#FF9100','ok':'#69F0AE','text':'#FBE9EC','sub':'#B07C86'},
+           'Paper Light':{'bg':'#F2F4F8','card':'#FFFFFF','accent':'#1565C0','accent2':'#0097A7','danger':'#C62828','ok':'#2E7D32','text':'#1A2230','sub':'#5F6B7A'}}
+          LANGS={'ru':'Русский','en':'English','ja':'日本語','zh':'中文'}
+          T={'ru':{'tab1':'Прошивка','tab2':'Журнал','classic':'Слоты BL/AP/CP/CSC + PIT','dyn':'Очередь слотов','add':'➕ Добавить образ','smart':'📦 ZIP / TAR.MD5','flash':'⚡ STRIKE','kill':'⛔ KILL','sett':'Настройки','restart':'Язык применится после перезапуска','upd':'Обновление','theme':'Тема','lang':'Язык'},
+          'en':{'tab1':'Flash','tab2':'Log','classic':'Slots BL/AP/CP/CSC + PIT','dyn':'Slot queue','add':'➕ Add image','smart':'📦 ZIP / TAR.MD5','flash':'⚡ STRIKE','kill':'⛔ KILL','sett':'Settings','restart':'Language applies after restart','upd':'Update','theme':'Theme','lang':'Language'},
+          'ja':{'tab1':'書き込み','tab2':'ログ','classic':'スロット BL/AP/CP/CSC + PIT','dyn':'スロットキュー','add':'➕ 画像を追加','smart':'📦 ZIP/TAR.MD5','flash':'⚡ STRIKE','kill':'⛔ 停止','sett':'設定','restart':'再起動後に適用','upd':'更新','theme':'テーマ','lang':'言語'},
+          'zh':{'tab1':'刷写','tab2':'日志','classic':'槽位 BL/AP/CP/CSC + PIT','dyn':'槽位队列','add':'➕ 添加镜像','smart':'📦 ZIP / TAR.MD5','flash':'⚡ STRIKE','kill':'⛔ 强停','sett':'设置','restart':'重启后生效','upd':'更新','theme':'主题','lang':'语言'}}
+          PLG_SHA="NAME='sha256 guard'\ndef on_flash_start(app, cmd):\n    import hashlib, os\n    for t in cmd[1:]:\n        if os.path.isfile(t):\n            app.log('[guard] %s %s' % (os.path.basename(t), hashlib.sha256(open(t,'rb').read()).hexdigest()[:10]), 'ok')\n"
+          PLG_LOG="NAME='log export'\ndef on_startup(app):\n    app.add_hdr('\\U0001F4BE', app.export_log)\n"
+          class Eng:
+           def __init__(s):
+            s.p=None
+           def bin(s):
+            base=getattr(sys,'_MEIPASS',os.path.dirname(os.path.abspath(__file__)))
+            n='heimdall.exe' if os.name=='nt' else 'heimdall'
+            p=os.path.join(base,n)
+            return p if os.path.exists(p) else (shutil.which('heimdall') or p)
+           def run(s,cmd,cb):
+            s.p=subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+            for ln in s.p.stdout:
+             cb(ln.rstrip())
+            rc=s.p.wait();s.p=None;return rc
+           def kill(s):
+            if s.p:
+             try:
+              s.p.kill()
+             except Exception:
+              pass
+          class RBtn(tk.Canvas):
+           def __init__(s,m,th,text,cmd,w=120,h=30,kind='p',font=('Consolas',9,'bold')):
+            tk.Canvas.__init__(s,m,width=w,height=h,bg=th['bg'],highlightthickness=0)
+            s.th=th;s.cmd=cmd;s.w=w;s.h=h;s.kind=kind;s.text=text;s.font=font
+            s.draw(th['accent'] if kind=='p' else th['card'])
+            s.bind('<Enter>',lambda e:s.draw(th['accent2'] if kind=='p' else th['card'],1))
+            s.bind('<Leave>',lambda e:s.draw(th['accent'] if kind=='p' else th['card']))
+            s.bind('<Button-1>',lambda e:cmd())
+           def draw(s,fill,lift=0):
+            s.delete('all');r=9;L=lift;W=s.w-L;H=s.h-L
+            s.create_polygon([r+L,L,W-r,L,W,L,W,r+L,W,H-r-L,W,H-L,W-r,H-L,r+L,H-L,L,H-L,L,H-r-L,L,r+L,L,L],smooth=True,fill=fill,outline=None if s.kind=='p' else s.th['accent'])
+            s.create_text(s.w/2,s.h/2,text=s.text,fill='#000' if s.kind=='p' else s.th['text'],font=s.font)
+          class Station(tk.Tk):
+           def __init__(s):
+            tk.Tk.__init__(s)
+            s.cfg=s.ld();s.lang=s.cfg.get('lang','')
+            if s.lang not in T:
+             try:
+              s.lang=(locale.getlocale()[0] or 'en')[:2]
+             except Exception:
+              s.lang='en'
+            if s.lang not in T:
+             s.lang='en'
+            s.th=dict(THEMES[s.cfg.get('theme','Storm Blue')])
+            if s.cfg.get('accent'):
+             s.th['accent']=s.cfg['accent']
+            s.P={'compact':4,'cozy':7,'wide':11}[s.cfg.get('density','cozy')]
+            s.R=s.cfg.get('radius',10)
+            s.eng=Eng();s.q=queue.Queue();s.busy=False;s.rows=[];s.tick=0;s.hdr_btns=[]
+            s.title(APP+' '+VER+' | Download Mode (Loke Protocol)')
+            s.geometry('940x720');s.configure(bg=s.th['bg'])
+            s.plugins=s.load_plugins()
+            s.ui()
+            for m in s.plugins:
+             if hasattr(m,'on_startup'):
+              try:
+               m.on_startup(s)
+              except Exception as e:
+               s.log('plugin startup: %s'%e,'warn')
+            s.os_check();s.pulse();s.poll()
+           def tr(s,k):
+            return T[s.lang].get(k,k)
+           def fnt(s,sz=9,w=''):
+            return (s.cfg.get('font','Consolas'),sz,w) if w else (s.cfg.get('font','Consolas'),sz)
+           def ld(s):
+            try:
+             return json.load(open(CFG))
+            except Exception:
+             return {'theme':'Storm Blue','density':'cozy','radius':10,'font':'Consolas','size':10,'lang':'','confirm':True,'disabled':[]}
+           def sv(s):
+            os.makedirs(CFGDIR,exist_ok=True);json.dump(s.cfg,open(CFG,'w'))
+           def load_plugins(s):
+            d=os.path.join(CFGDIR,'plugins');os.makedirs(d,exist_ok=True)
+            for nm,src in [('sha256_guard.py',PLG_SHA),('log_export.py',PLG_LOG)]:
+             fp=os.path.join(d,nm)
+             if not os.path.exists(fp):
+              open(fp,'w').write(src)
+            out=[]
+            for fn in sorted(os.listdir(d)):
+             if not fn.endswith('.py') or fn in s.cfg.get('disabled',[]):
+              continue
+             try:
+              import importlib.util as iu
+              sp=iu.spec_from_file_location('mj_'+fn[:-3],os.path.join(d,fn))
+              m=iu.module_from_spec(sp);sp.loader.exec_module(m);out.append((fn,m))
+             except Exception as e:
+              s.log('plugin %s broken: %s'%(fn,e),'warn')
+            return out
+           def hook(s,name,*a):
+            for fn,m in s.plugins:
+             if hasattr(m,name):
+              try:
+               getattr(m,name)(s,*a)
+              except Exception as e:
+               s.log('plugin %s: %s'%(fn,e),'warn')
+           def add_hdr(s,text,cmd):
+            s.hdr_btns.append((text,cmd))
+            if hasattr(s,'hdr'):
+             tk.Button(s.hdr,text=text,command=cmd,bg=s.th['card'],fg=s.th['accent'],relief='flat').pack(side='right')
+           def log(s,m,t='c'):
+            s.q.put((m,t));s.hook('on_log',m,t)
+           def export_log(s):
+            p=filedialog.asksaveasfilename(defaultextension='.log')
+            if p:
+             open(p,'w').write(s.txt.get('1.0','end'))
+           def ui(s):
+            s.hdr=tk.Frame(s,bg=s.th['bg']);s.hdr.pack(fill='x')
+            tk.Label(s.hdr,text='⚡ '+APP+' '+VER,fg=s.th['accent2'],bg=s.th['bg'],font=s.fnt(14,'bold')).pack(side='left',padx=12,pady=6)
+            tk.Button(s.hdr,text='ℹ️',command=s.update,bg=s.th['card'],fg=s.th['accent'],relief='flat').pack(side='right')
+            tk.Button(s.hdr,text='⚙️',command=s.settings,bg=s.th['card'],fg=s.th['accent'],relief='flat').pack(side='right')
+            for text,cmd in s.hdr_btns:
+             tk.Button(s.hdr,text=text,command=cmd,bg=s.th['card'],fg=s.th['accent'],relief='flat').pack(side='right')
+            bar=tk.Frame(s,bg=s.th['bg']);bar.pack(fill='x')
+            s.ring=tk.Canvas(bar,width=40,height=40,bg=s.th['bg'],highlightthickness=0);s.ring.pack(side='left',padx=10)
+            s.arc=s.ring.create_arc(6,6,34,34,start=0,extent=300,outline=s.th['danger'],width=3,style='arc')
+            s.state=tk.Label(bar,text='OFFLINE',fg=s.th['sub'],bg=s.th['bg'],font=s.fnt(10,'bold'));s.state.pack(side='left')
+            s.nb=ttk.Notebook(s,bg=s.th['bg']);s.nb.pack(fill='both',expand=1,padx=8,pady=4)
+            f1=tk.Frame(s.nb,bg=s.th['bg']);s.nb.add(f1,text=s.tr('tab1'))
+            f2=tk.Frame(s.nb,bg=s.th['bg']);s.nb.add(f2,text=s.tr('tab2'))
+            c1=s.card(f1,s.tr('classic'))
+            s.files={}
+            for n in ['BL','AP','CP','CSC','PIT']:
+             w=tk.Frame(c1,bg=s.th['card']);w.pack(fill='x',padx=8,pady=2)
+             tk.Label(w,text=n,width=4,fg=s.th['accent2'],bg=s.th['card'],font=s.fnt(10,'bold')).pack(side='left')
+             v=tk.StringVar();s.files[n]=v
+             tk.Entry(w,textvariable=v,bg=s.th['bg'],fg=s.th['text'],insertbackground=s.th['accent2'],relief='flat',font=s.fnt(9)).pack(side='left',fill='x',expand=1,padx=4)
+             tk.Button(w,text='📁',command=lambda x=v:s.pick(x),bg=s.th['accent'],fg='#000',relief='flat').pack(side='right')
+            opt=tk.Frame(c1,bg=s.th['card']);opt.pack(fill='x',padx=8,pady=4)
+            s.reboot=tk.BooleanVar(value=True);s.repart=tk.BooleanVar()
+            tk.Checkbutton(opt,text='Auto-Reboot',variable=s.reboot,bg=s.th['card'],fg=s.th['text'],selectcolor=s.th['bg'],font=s.fnt(9)).pack(side='left')
+            tk.Checkbutton(opt,text='Repartition',variable=s.repart,bg=s.th['card'],fg=s.th['text'],selectcolor=s.th['bg'],font=s.fnt(9)).pack(side='left',padx=6)
+            tk.Button(opt,text='vbmeta_disabled',command=s.vbmeta,bg=s.th['card'],fg=s.th['accent2'],relief='flat',font=s.fnt(9)).pack(side='right')
+            c2=s.card(f1,s.tr('dyn'))
+            s.dyn=tk.Frame(c2,bg=s.th['card']);s.dyn.pack(fill='both',expand=1,padx=8,pady=2)
+            RBtn(c2,s.th,s.tr('add'),s.add,kind='s').pack(fill='x',padx=8,pady=4)
+            RBtn(f1,s.th,s.tr('smart'),s.smart,h=36,font=s.fnt(11,'bold')).pack(fill='x',padx=s.P,pady=s.P)
+            bot=tk.Frame(f1,bg=s.th['bg']);bot.pack(fill='x',padx=s.P,pady=s.P)
+            RBtn(bot,s.th,s.tr('flash'),s.flash,w=160,h=38,font=s.fnt(12,'bold')).pack(side='left')
+            RBtn(bot,s.th,s.tr('kill'),s.kill,w=110,h=38,kind='d',font=s.fnt(12,'bold')).pack(side='left',padx=8)
+            s.txt=tk.Text(f2,bg='#000' if s.th['bg']<'#808080' else '#FFFFFF',fg=s.th['accent2'],relief='flat',font=s.fnt(9))
+            s.txt.pack(fill='both',expand=1,padx=8,pady=8)
+           def card(s,parent,title):
+            f=tk.Frame(parent,bg=s.th['card'],highlightbackground=s.th['accent'],highlightthickness=1)
+            f.pack(fill='x',padx=s.P,pady=s.P)
+            tk.Label(f,text=title,bg=s.th['card'],fg=s.th['accent'],font=s.fnt(10,'bold')).pack(anchor='w',padx=8,pady=(6,0))
+            return f
+           def settings(s):
+            w=tk.Toplevel(s);w.configure(bg=s.th['bg']);w.title(s.tr('sett'));w.grab_set()
+            def row(t):
+             tk.Label(w,text=t,bg=s.th['bg'],fg=s.th['text'],font=s.fnt(10,'bold')).pack(anchor='w',padx=12,pady=(10,2))
+            row(s.tr('theme'))
+            cb=ttk.Combobox(w,values=list(THEMES.keys()),state='readonly');cb.set(s.cfg.get('theme','Storm Blue'));cb.pack(padx=12)
+            cb.bind('<<ComboboxSelected>>',lambda e:s.cfg.update(theme=cb.get()))
+            row('accent override')
+            def ac():
+             c=colorchooser.askcolor(s.th['accent'])[1]
+             if c:
+              s.cfg['accent']=c
+            tk.Button(w,text='pick color',command=ac,bg=s.th['card'],fg=s.th['text']).pack(padx=12)
+            row('font / size')
+            ff=ttk.Combobox(w,values=['Consolas','JetBrains Mono','Segoe UI','Monaco','Noto Sans'],state='readonly');ff.set(s.cfg.get('font','Consolas'));ff.pack(padx=12)
+            ff.bind('<<ComboboxSelected>>',lambda e:s.cfg.update(font=ff.get()))
+            fs=tk.Spinbox(w,from_=9,to=16,width=5);fs.delete(0,'end');fs.insert(0,s.cfg.get('size',10));fs.pack(padx=12)
+            fs.bind('<Return>',lambda e:s.cfg.update(size=int(fs.get())))
+            row('density / radius')
+            dn=ttk.Combobox(w,values=['compact','cozy','wide'],state='readonly');dn.set(s.cfg.get('density','cozy'));dn.pack(padx=12)
+            dn.bind('<<ComboboxSelected>>',lambda e:s.cfg.update(density=dn.get()))
+            rd=tk.Scale(w,from_=4,to=18,orient='horizontal',bg=s.th['card'],fg=s.th['text'],highlightthickness=0);rd.set(s.cfg.get('radius',10));rd.pack(padx=12)
+            rd.bind('<ButtonRelease-1>',lambda e:s.cfg.update(radius=rd.get()))
+            row(s.tr('lang'))
+            lg=ttk.Combobox(w,values=list(LANGS.values()),state='readonly');lg.set(LANGS[s.lang]);lg.pack(padx=12)
+            lg.bind('<<ComboboxSelected>>',lambda e:(s.cfg.update(lang=[a for a,b in LANGS.items() if b==lg.get()][0]),messagebox.showinfo(s.tr('upd'),s.tr('restart'))))
+            v=tk.BooleanVar(value=s.cfg.get('confirm',True))
+            tk.Checkbutton(w,text='confirm before flash',variable=v,bg=s.th['bg'],fg=s.th['text'],selectcolor=s.th['card'],command=lambda:s.cfg.update(confirm=v.get())).pack(anchor='w',padx=12)
+            row('plugins')
+            lb=tk.Listbox(w,bg=s.th['card'],fg=s.th['text'],height=4);lb.pack(padx=12,fill='x')
+            for fn,m in s.plugins:
+             lb.insert('end',fn)
+            def tog():
+             sel=lb.curselection()
+             if not sel:
+              return
+             fn=lb.get(sel[0]);dis=set(s.cfg.get('disabled',[]))
+             if fn in dis:
+              dis.discard(fn)
+             else:
+              dis.add(fn)
+             s.cfg['disabled']=list(dis)
+            pb=tk.Frame(w,bg=s.th['bg']);pb.pack(padx=12,pady=4)
+            tk.Button(pb,text='enable/disable',command=tog,bg=s.th['card'],fg=s.th['text']).pack(side='left')
+            tk.Button(pb,text='open folder',command=lambda:subprocess.Popen(['explorer',os.path.join(CFGDIR,'plugins')] if os.name=='nt' else ['xdg-open',os.path.join(CFGDIR,'plugins')]),bg=s.th['card'],fg=s.th['text']).pack(side='left',padx=6)
+            tk.Button(w,text='save & apply',command=lambda:(s.sv(),s.rebuild(),w.destroy()),bg=s.th['accent'],fg='#000').pack(pady=12)
+           def rebuild(s):
+            s.th=dict(THEMES[s.cfg.get('theme','Storm Blue')])
+            if s.cfg.get('accent'):
+             s.th['accent']=s.cfg['accent']
+            s.P={'compact':4,'cozy':7,'wide':11}[s.cfg.get('density','cozy')]
+            for c in s.winfo_children():
+             c.destroy()
+            s.ui()
+           def pick(s,v):
+            p=filedialog.askopenfilename()
+            if p:
+             v.set(p)
+           def add(s):
+            w=tk.Frame(s.dyn,bg=s.th['card']);w.pack(fill='x',pady=1)
+            en=tk.BooleanVar(value=True);tk.Checkbutton(w,variable=en,bg=s.th['card'],selectcolor=s.th['bg']).pack(side='left')
+            pv=tk.StringVar();tk.Entry(w,textvariable=pv,bg=s.th['bg'],fg=s.th['text'],width=18,relief='flat').pack(side='left',padx=2)
+            tk.Button(w,text='📁',command=lambda:s.pick(pv),bg=s.th['accent'],fg='#000',relief='flat').pack(side='left')
+            pt=tk.StringVar(value='BOOT');ttk.Combobox(w,textvariable=pt,values=['BOOT','RECOVERY','VBMETA','SYSTEM','SUPER','VENDOR','USERDATA','MODEM'],width=9).pack(side='left',padx=2)
+            tk.Button(w,text='❌',command=w.destroy,bg=s.th['danger'],fg='#FFF',relief='flat').pack(side='right')
+            s.rows.append((en,pv,pt))
+           def vbmeta(s):
+            p=filedialog.asksaveasfilename(defaultextension='.img',initialfile='vbmeta_disabled.img')
+            if p:
+             open(p,'wb').write(b'AVB0'+b'\x00'*4+b'\x03\x00\x00\x00'+b'\x00'*4084);s.log('vbmeta written: '+p,'ok')
+           def smart(s):
+            p=filedialog.askopenfilename(filetypes=[('Archive','*.zip *.tar *.tar.md5')])
+            if not p:
+             return
+            tmp=tempfile.mkdtemp();found={}
+            try:
+             if p.lower().endswith('.zip'):
+              z=zipfile.ZipFile(p);names=z.namelist()
+              if any('META-INF/com/google/android/updater-script' in n for n in names):
+               if messagebox.askyesno('ADB','Sideload this archive?'):
+                s.sideload(p);return
+              for n in names:
+               if n.lower().endswith(('.img','.bin','.lz4')):
+                out=os.path.join(tmp,os.path.basename(n));open(out,'wb').write(z.read(n));s.map_name(out,found)
+             else:
+              try:
+               t=tarfile.open(p,'r:*')
+              except Exception:
+               t=tarfile.open(p,'r:')
+              for m in t.getmembers():
+               if m.isfile() and m.name.lower().endswith(('.img','.bin','.lz4')):
+                f=t.extractfile(m)
+                if f:
+                 out=os.path.join(tmp,os.path.basename(m.name));open(out,'wb').write(f.read());s.map_name(out,found)
+            except Exception as e:
+             s.log('archive: %s'%e,'warn');return
+            for k in ['BL','AP','CP','CSC']:
+             if k in found:
+              s.files[k].set(found[k])
+            s.log('autofill: '+(', '.join(found) if found else 'nothing'),'ok')
+           def map_name(s,path,found):
+            if path.endswith('.lz4'):
+             try:
+              subprocess.run(['lz4','-d',path,path[:-4]],check=1);path=path[:-4]
+             except Exception:
+              pass
+            n=os.path.basename(path).lower()
+            if 'bl' in n or 'bootloader' in n:
+             found['BL']=path
+            elif 'ap' in n or 'system' in n or 'super' in n:
+             found['AP']=path
+            elif 'cp' in n or 'modem' in n:
+             found['CP']=path
+            elif 'csc' in n:
+             found['CSC']=path
+           def sideload(s,z):
+            s.busy=True
+            def run():
+             try:
+              subprocess.run(['adb','reboot','sideload'],check=1)
+              import time;time.sleep(5)
+              rc=subprocess.call(['adb','sideload',z]);s.log('sideload rc=%s'%rc,'ok' if rc==0 else 'warn')
+             except Exception as e:
+              s.log('adb: %s'%e,'warn')
+             finally:
+              s.busy=False
+            threading.Thread(target=run,daemon=True).start()
+           def os_check(s):
+            sy=platform.system()
+            if sy=='Darwin':
+             try:
+              out=subprocess.check_output(['kextstat'],text=True)
+              for k in ['AppleUSBCDC','usbserial','ch34','cp210']:
+               if k in out:
+                s.log('conflicting kext: '+k,'warn')
+             except Exception:
+              pass
+            elif sy=='Windows':
+             s.log('win: WinUSB/libusbK via Zadig for VID 04E8','c')
+            elif sy=='Linux':
+             if not os.access('/dev/bus/usb',os.W_OK):
+              s.log('linux: no usb perms, add udev rule for 04e8','warn')
+           def pulse(s):
+            s.tick+=1
+            if s.busy:
+             s.ring.itemconfig(s.arc,start=(s.tick*24)%360,outline=s.th['accent2'] if s.tick%2 else s.th['accent'])
+            else:
+             s.ring.itemconfig(s.arc,outline=s.th['danger'])
+            s.after(120,s.pulse)
+           def poll(s):
+            try:
+             while True:
+              m,t=s.q.get_nowait()
+              col={'c':s.th['accent2'],'ok':s.th['ok'],'warn':s.th['danger']}.get(t,s.th['accent2'])
+              s.txt.insert('end',datetime.datetime.now().strftime('%H:%M:%S')+' '+m+'\n',t);s.txt.tag_config(t,foreground=col);s.txt.see('end')
+            except queue.Empty:
+             pass
+            s.after(100,s.poll)
+           def flash(s):
+            if s.busy:
+             return
+            if s.cfg.get('confirm',True) and not messagebox.askyesno(APP,s.tr('flash')+'?'):
+             return
+            s.busy=True;s.state.config(text='FLASHING',fg=s.th['accent'])
+            def run():
+             try:
+              cmd=[s.eng.bin(),'flash']
+              if s.repart.get():
+               cmd.append('--repartition')
+              if not s.reboot.get():
+               cmd.append('--no-reboot')
+              pit=s.files['PIT'].get().strip()
+              if pit and os.path.exists(pit):
+               cmd+=['--pit',pit]
+              for k in ['BL','AP','CP','CSC']:
+               f=s.files[k].get().strip()
+               if f and os.path.exists(f):
+                cmd+=['--'+k,f]
+              for en,pv,pt in s.rows:
+               if en.get():
+                f=pv.get().strip()
+                if f and os.path.exists(f):
+                 cmd+=['--'+pt.get(),f]
+              if len(cmd)<=2:
+               s.log('nothing to flash','warn');return
+              s.hook('on_flash_start',cmd)
+              s.log(' '.join(cmd),'c')
+              if platform.system()=='Darwin':
+               cmd=['osascript','-e','do shell script '+json.dumps(' '.join(cmd))+' with administrator privileges']
+              rc=s.eng.run(cmd,lambda ln:s.log(ln,'c'))
+              s.hook('on_flash_done',rc)
+              if rc==0:
+               s.log('SUCCESS','ok');s.state.config(text='SUCCESS',fg=s.th['ok'])
+              else:
+               s.log('FAILED rc=%s'%rc,'warn');s.state.config(text='OFFLINE',fg=s.th['sub'])
+             except Exception as e:
+              s.log(str(e),'warn')
+             finally:
+              s.busy=False
+            threading.Thread(target=run,daemon=True).start()
+           def kill(s):
+            s.eng.kill();s.busy=False;s.log('killed','warn');s.state.config(text='OFFLINE',fg=s.th['sub'])
+           def update(s):
+            try:
+             req=urllib.request.Request('https://api.github.com/repos/'+REPO+'/releases/latest',headers={'User-Agent':APP})
+             d=json.loads(urllib.request.urlopen(req,timeout=10).read())
+             messagebox.showinfo(s.tr('upd'),d.get('tag_name','')+' | '+VER)
+            except Exception as e:
+             messagebox.showerror(s.tr('upd'),str(e))
+          def main():
+           ap=argparse.ArgumentParser(prog='mjolnir')
+           ap.add_argument('cmd',nargs='?',default='gui')
+           for a in ['boot','recovery','vbmeta','system','super','vendor','userdata','modem','bl','ap','cp','csc','pit']:
+            ap.add_argument('--'+a)
+           ap.add_argument('--no-reboot',action='store_true');ap.add_argument('--repartition',action='store_true')
+           ap.add_argument('zip',nargs='?')
+           a=ap.parse_args();e=Eng()
+           if a.cmd in ('gui',''):
+            Station().mainloop()
+           elif a.cmd in ('flash','strike'):
+            cmd=[e.bin(),'flash']
+            if a.repartition:
+             cmd.append('--repartition')
+            if a.no_reboot:
+             cmd.append('--no-reboot')
+            for k in ['boot','recovery','vbmeta','system','super','vendor','userdata','modem','bl','ap','cp','csc']:
+             v=getattr(a,k)
+             if v:
+              cmd+=['--'+k.upper(),v]
+            if a.pit:
+             cmd+=['--pit',a.pit]
+            print(' '.join(cmd));sys.exit(e.run(cmd,print))
+           elif a.cmd=='pit':
+            sys.exit(e.run([e.bin(),'download-pit','--output',a.zip or 'device.pit'],print))
+           elif a.cmd=='vbmeta':
+            out=a.zip or 'vbmeta_disabled.img'
+            open(out,'wb').write(b'AVB0'+b'\x00'*4+b'\x03\x00\x00\x00'+b'\x00'*4084);print('wrote',out)
+           elif a.cmd=='sideload' and a.zip:
+            subprocess.run(['adb','reboot','sideload'])
+            import time;time.sleep(5);sys.exit(subprocess.call(['adb','sideload',a.zip]))
+           elif a.cmd=='version':
+            print(APP,VER)
+           else:
+            ap.error('unknown command')
+          if __name__=='__main__':
+           main()
+          PY
+          sed -i "s/{{APP_VERSION}}/${{ needs.get_version.outputs.APP_VERSION }}/g" mjolnir.py
+          sed -i "s|{{GITHUB_REPOSITORY}}|${{ github.repository }}|g" mjolnir.py
+          python3 -m py_compile mjolnir.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: p
+          path: mjolnir.py
+  build_macos_intel:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    needs: [get_version, prepare]
+    if: "github.event_name == 'push' || github.event.inputs.target_os == 'all' || github.event.inputs.target_os == 'macos-intel'"
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: p}
+      - run: brew install cmake pkg-config autoconf automake libtool
+      - run: git clone --depth 1 https://github.com/libusb/libusb.git lusbx && cd lusbx && ./autogen.sh && ./configure --host=x86_64-apple-darwin --disable-shared --enable-static CC="cc -arch x86_64" CXX="c++ -arch x86_64" --prefix=$GITHUB_WORKSPACE/usbx && make -j4 && make install
+      - run: git clone --depth 1 https://github.com/Benjamin-Dobell/Heimdall.git h
+      - run: python3 -c "import re;p='h/heimdall/source/BridgeManager.cpp';s=open(p,errors='ignore').read();s=re.sub(r'([ \t]*)libusb_claim_interface\(',r'\1libusb_set_auto_detach_kernel_driver(deviceHandle, 1);\n\1libusb_claim_interface(',s,count=1);open(p,'w').write(s)"
+      - run: cd h && export PKG_CONFIG_PATH=$GITHUB_WORKSPACE/usbx/lib/pkgconfig && cmake -B b -DDISABLE_FRONTEND=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_C_FLAGS="-arch x86_64" -DCMAKE_CXX_FLAGS="-arch x86_64" -DLIBUSB_INCLUDE_DIR=$GITHUB_WORKSPACE/usbx/include/libusb-1.0 -DLIBUSB_LIBRARY=$GITHUB_WORKSPACE/usbx/lib/libusb-1.0.a -D"LIBUSB-1.0_INCLUDE_DIR=$GITHUB_WORKSPACE/usbx/include/libusb-1.0" -D"LIBUSB-1.0_LIBRARY=$GITHUB_WORKSPACE/usbx/lib/libusb-1.0.a" && cmake --build b -j4 && cp b/bin/heimdall ../heimdall
+      - run: curl -L -o /tmp/py.pkg https://www.python.org/ftp/python/3.12.10/python-3.12.10-macos11.pkg && sudo installer -pkg /tmp/py.pkg -target / && arch -x86_64 /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 -m venv .venvx && arch -x86_64 .venvx/bin/python -m pip install -q pyinstaller pillow
+      - run: |
+          arch -x86_64 .venvx/bin/python -c "from PIL import Image,ImageDraw as D;i=Image.new('RGB',(512,512),'#07090F');d=D.Draw(i);d.rectangle([80,80,432,432],outline='#0088FF',width=16);d.line([140,140,372,372],fill='#00F0FF',width=24);i.save('icon.png')"
+          sips -s format icns icon.png --out icon.icns || true
+          ICONARG=""; [ -f icon.icns ] && ICONARG="--icon=icon.icns"
+          arch -x86_64 .venvx/bin/pyinstaller --onefile $ICONARG --add-binary "heimdall:." mjolnir.py
+      - uses: actions/upload-artifact@v4
+        with: {name: m1, path: dist/mjolnir}
+  build_macos_arm64:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    needs: [get_version, prepare]
+    if: "github.event_name == 'push' || github.event.inputs.target_os == 'all' || github.event.inputs.target_os == 'macos-arm64'"
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: p}
+      - run: brew install cmake libusb pkg-config
+      - run: git clone --depth 1 https://github.com/Benjamin-Dobell/Heimdall.git h
+      - run: python3 -c "import re;p='h/heimdall/source/BridgeManager.cpp';s=open(p,errors='ignore').read();s=re.sub(r'([ \t]*)libusb_claim_interface\(',r'\1libusb_set_auto_detach_kernel_driver(deviceHandle, 1);\n\1libusb_claim_interface(',s,count=1);open(p,'w').write(s)"
+      - run: cd h && cmake -B b -DDISABLE_FRONTEND=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 && cmake --build b -j4 && cp b/bin/heimdall ../heimdall
+      - run: |
+          python3 -m venv .venv
+          ./.venv/bin/pip install -q pyinstaller pillow
+          ./.venv/bin/python -c "from PIL import Image,ImageDraw as D;i=Image.new('RGB',(512,512),'#07090F');d=D.Draw(i);d.rectangle([80,80,432,432],outline='#0088FF',width=16);d.line([140,140,372,372],fill='#00F0FF',width=24);i.save('icon.png')"
+          sips -s format icns icon.png --out icon.icns || true
+          ICONARG=""; [ -f icon.icns ] && ICONARG="--icon=icon.icns"
+          ./.venv/bin/pyinstaller --onefile $ICONARG --add-binary "heimdall:." mjolnir.py
+      - uses: actions/upload-artifact@v4
+        with: {name: m2, path: dist/mjolnir}
+  build_linux_x64:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    needs: [get_version, prepare]
+    if: "github.event_name == 'push' || github.event.inputs.target_os == 'all' || github.event.inputs.target_os == 'linux-x64'"
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: p}
+      - run: sudo apt-get update && sudo apt-get install -y cmake build-essential libusb-1.0-0-dev zlib1g-dev python3-pip
+      - run: git clone --depth 1 https://github.com/Benjamin-Dobell/Heimdall.git h
+      - run: cd h && cmake -B b -DDISABLE_FRONTEND=ON -DCMAKE_BUILD_TYPE=Release && cmake --build b -j4 && cp b/bin/heimdall ../heimdall
+      - run: python3 -m pip install -q pyinstaller pillow && export PATH=$PATH:$HOME/.local/bin && pyinstaller --onefile --add-binary "heimdall:." mjolnir.py
+      - uses: actions/upload-artifact@v4
+        with: {name: l1, path: dist/mjolnir}
+  build_windows_x64:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    needs: [get_version, prepare]
+    if: "github.event_name == 'push' || github.event.inputs.target_os == 'all' || github.event.inputs.target_os == 'windows-x64'"
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: p}
+      - shell: bash
+        run: |
+          git clone --depth 1 https://github.com/Benjamin-Dobell/Heimdall.git h
+          python -c "import re;p='h/heimdall/source/BridgeManager.cpp';s=open(p,errors='ignore').read();s=re.sub(r'([ \t]*)libusb_claim_interface\(',r'\1libusb_set_auto_detach_kernel_driver(deviceHandle, 1);\n\1libusb_claim_interface(',s,count=1);open(p,'w').write(s)"
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-libusb
+            mingw-w64-ucrt-x86_64-zlib
+      - shell: msys2 {0}
+        run: cd h && cmake -G Ninja -B b -DDISABLE_FRONTEND=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS="-static" && cmake --build b && cp b/bin/heimdall.exe ../heimdall.exe
+      - shell: pwsh
+        run: |
+          python -m pip install -q --upgrade pip pyinstaller pillow
+          python -c "from PIL import Image,ImageDraw as D;i=Image.new('RGB',(512,512),'#07090F');d=D.Draw(i);d.rectangle([80,80,432,432],outline='#0088FF',width=16);d.line([140,140,372,372],fill='#00F0FF',width=24);i.save('icon.ico',sizes=[(16,16),(32,32),(48,48),(256,256)])"
+          python -m PyInstaller --onefile --icon=icon.ico --add-binary "heimdall.exe;." mjolnir.py
+      - uses: actions/upload-artifact@v4
+        with: {name: w1, path: dist/mjolnir.exe}
+  publish_release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [get_version, build_macos_intel, build_macos_arm64, build_linux_x64, build_windows_x64]
+    if: "always() && !cancelled() && needs.prepare.result == 'success' && (github.event_name == 'push' || github.event.inputs.publish_release == 'true') && (needs.build_macos_intel.result == 'success' || needs.build_macos_intel.result == 'skipped') && (needs.build_macos_arm64.result == 'success' || needs.build_macos_arm64.result == 'skipped') && (needs.build_linux_x64.result == 'success' || needs.build_linux_x64.result == 'skipped') && (needs.build_windows_x64.result == 'success' || needs.build_windows_x64.result == 'skipped')"
+    steps:
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+      - run: |
+          mkdir -p r
+          for a in m1:Mjolnir-macos-intel m2:Mjolnir-macos-arm64 l1:Mjolnir-linux-x64; do cp ${a%%:*}/mjolnir r/${a##*:} 2>/dev/null || true; done
+          cp w1/mjolnir.exe r/Mjolnir-windows-x64.exe 2>/dev/null || true
+          chmod +x r/* 2>/dev/null || true
+      - uses: softprops/action-gh-release@v1
+        if: hashFiles('r/*') != ''
+        with:
+          tag_name: ${{ needs.get_version.outputs.APP_VERSION }}
+          name: Mjolnir ${{ needs.get_version.outputs.APP_VERSION }}
+          body: "Mjolnir - Download Mode (Loke Protocol). Themes, plugins, CLI. UI: ru, en, ja, zh."
+          files: r/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
