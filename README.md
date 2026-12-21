@@ -29,34 +29,7 @@
 
 ## 🖼 Интерфейс
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│ ⚡ Mjolnir 0.5.2                      ℹ️  ⚙️  💾 (plugins)  │
-├─────────────────────────────────────────────────────────────┤
-│  kext: clean                      [Выгрузить kext и снять…] │
-├─────────────────────────────────────────────────────────────┤
-│  ◉ OFFLINE  [████████████░░░░░░░░]  BOOT  42% 1.2 MB/s     │
-├─────────────────────────────────────────────────────────────┤
-│  [Прошивка]  [Журнал]                                       │
-│                                                             │
-│  ┌─ Загрузчики архивов BL/AP/CP/CSC + PIT ───────────────┐ │
-│  │ BL  [________________________] 📁                      │ │
-│  │ AP  [________________________] 📁                      │ │
-│  │ CP  [________________________] 📁                      │ │
-│  │ CSC [________________________] 📁                      │ │
-│  │ PIT [________________________] 📁  [Save PIT]          │ │
-│  │ ☐ Re-Partition  post: [reboot ▼]  [vbmeta_disabled]   │ │
-│  └────────────────────────────────────────────────────────┘ │
-│                                                             │
-│  ┌─ Очередь разделов ────────────────────────────────────┐ │
-│  │ ☑ [boot.img] 📁 [BOOT ▼] ❌                           │ │
-│  │ ☑ [recovery.img] 📁 [RECOVERY ▼] ❌                   │ │
-│  └────────────────────────────────────────────────────────┘ │
-│  [➕ Слот]  [📦 Добавить файлы]                             │
-│                                                             │
-│  [⚡ STRIKE]  [⛔ KILL]                                     │
-└─────────────────────────────────────────────────────────────┘
-```
+Neon-кнопки с hover-эффектами, пульсирующая кнопка **⚡ STRIKE**, glow-рамки карточек, системный шрифт, увеличенные отступы. Шесть тем на выбор, переключение языка на лету.
 
 ---
 
@@ -89,31 +62,17 @@
 
 1. Скачай `Mjolnir-windows-x64.zip`, распакуй, запусти `Mjolnir-windows-x64.exe`.
 2. Установи драйвер WinUSB/libusbK через [Zadig](https://zadig.akeo.ie/) для устройства с VID `04E8` в Download Mode.
-3. Кнопка **«Device Manager»** в интерфейсе откроет диспетчер устройств для проверки.
 
 ---
 
 ## 💻 CLI-режим
 
-Mjolnir работает не только как GUI, но и как консольная утилита:
-
 ```bash
-# Прошивка boot + vbmeta без перезагрузки
 ./Mjolnir strike --boot boot.img --vbmeta vbmeta_disabled.img --no-reboot
-
-# С PIT-таблицей и Re-Partition
 ./Mjolnir strike --pit device.pit --repartition --boot boot.img --recovery recovery.img
-
-# Дамп PIT с устройства
 ./Mjolnir pit device.pit
-
-# Генерация vbmeta_disabled.img
 ./Mjolnir vbmeta vbmeta_disabled.img
-
-# ADB Sideload ZIP
 ./Mjolnir sideload magisk.zip
-
-# Версия
 ./Mjolnir version
 ```
 
@@ -128,7 +87,7 @@ Mjolnir работает не только как GUI, но и как консо
 
 ## 🧩 Плагины
 
-Плагины лежат в папке `~/.config/mjolnir/plugins` (Linux/macOS) или `%APPDATA%\mjolnir\plugins` (Windows). Каждый плагин — это `.py` файл с одной или несколькими хук-функциями:
+Плагины лежат в папке `~/.config/mjolnir/plugins` (Linux/macOS) или `%APPDATA%\mjolnir\plugins` (Windows). Каждый плагин — это `.py` файл с хук-функциями:
 
 ```python
 # plugins/my_plugin.py
@@ -145,7 +104,7 @@ def on_flash_done(app, rc):
     app.log('flash finished rc=' + str(rc), 'ok' if rc == 0 else 'warn')
 
 def on_log(app, msg, tag):
-    pass  # перехват всех логов
+    pass
 ```
 
 Встроенные плагины:
@@ -158,7 +117,7 @@ def on_log(app, msg, tag):
 
 ## 🎨 Темы
 
-Шесть встроенных тем: **Storm Blue**, **Bifrost Neon**, **Vault Amber**, **Matrix Green**, **Crimson Rain**, **Paper Light**. В настройках можно переопределить акцентный цвет через color picker, выбрать шрифт (Consolas / JetBrains Mono / Segoe UI / Monaco / Noto Sans), размер, плотность интерфейса и радиус скругления кнопок.
+Шесть встроенных тем: **Storm Blue**, **Bifrost Neon**, **Vault Amber**, **Matrix Green**, **Crimson Rain**, **Paper Light**. В настройках можно переопределить акцентный цвет через color picker, выбрать шрифт (Segoe UI / Consolas / JetBrains Mono / Monaco / Noto Sans), размер, плотность интерфейса и радиус скругления кнопок.
 
 ---
 

@@ -3,11 +3,11 @@
 mjolnir.py - desktop flash station for Download Mode (Loke) devices.
 author: nubikfifa, MIT
 changelog:
-  0.5.2  fixed ttk bg/fg TclError via ttk.Style(), full dark theme support
-  0.5.1  osascript for download-pit, fix_mac cmdline, per-os open folder,
-         rebuild keeps PIT/repart/post, static libusb on arm64
-  0.5.0  pre-flight anti-brick, per-partition progress, PIT dump, md5 guard,
-         batch ingest, lz4 in-process, plugin bus fixed, tmp cleanup
+  0.6.0  complete UI redesign: neon buttons with hover, system font,
+         glowing cards, pulsing STRIKE, better tabs, proper padding
+  0.5.2  fixed ttk bg/fg TclError via ttk.Style()
+  0.5.1  osascript for download-pit, fix_mac cmdline, per-os open folder
+  0.5.0  pre-flight anti-brick, per-partition progress, PIT dump, md5 guard
 """
 import tkinter as tk
 from tkinter import ttk,filedialog,messagebox,colorchooser
@@ -16,17 +16,17 @@ try:
     import lz4.frame as LZF
 except Exception:
     LZF=None
-APP='Mjolnir';VER='0.5.2'
+APP='Mjolnir';VER='0.6.0'
 REPO='nubikfifa-source/mjolnir'
 CFGDIR=os.path.join(os.environ.get('APPDATA',os.path.expanduser('~/.config')),'mjolnir')
 CFG=os.path.join(CFGDIR,'station.json')
 THEMES={
- 'Storm Blue':{'bg':'#07090F','card':'#0E1320','accent':'#0088FF','accent2':'#00F0FF','danger':'#FF0055','ok':'#2BD97C','text':'#E0E6ED','sub':'#7A8699'},
- 'Bifrost Neon':{'bg':'#05060E','card':'#101A33','accent':'#7C4DFF','accent2':'#00E5FF','danger':'#FF3D81','ok':'#00E676','text':'#EAF2FF','sub':'#8FA3C8'},
- 'Vault Amber':{'bg':'#0B0906','card':'#171208','accent':'#FFB300','accent2':'#FFE082','danger':'#FF5252','ok':'#9CCC65','text':'#F5EBD8','sub':'#A08C6A'},
- 'Matrix Green':{'bg':'#030803','card':'#0A140A','accent':'#00C853','accent2':'#B2FF59','danger':'#FF1744','ok':'#00E676','text':'#D8F5D8','sub':'#6F9F6F'},
- 'Crimson Rain':{'bg':'#0A0508','card':'#160B10','accent':'#FF1744','accent2':'#FF8A80','danger':'#FF9100','ok':'#69F0AE','text':'#FBE9EC','sub':'#B07C86'},
- 'Paper Light':{'bg':'#F2F4F8','card':'#FFFFFF','accent':'#1565C0','accent2':'#0097A7','danger':'#C62828','ok':'#2E7D32','text':'#1A2230','sub':'#5F6B7A'}}
+ 'Storm Blue':{'bg':'#07090F','card':'#0E1320','accent':'#0088FF','accent2':'#00F0FF','danger':'#FF0055','ok':'#2BD97C','text':'#E0E6ED','sub':'#7A8699','glow':'#0088FF44'},
+ 'Bifrost Neon':{'bg':'#05060E','card':'#101A33','accent':'#7C4DFF','accent2':'#00E5FF','danger':'#FF3D81','ok':'#00E676','text':'#EAF2FF','sub':'#8FA3C8','glow':'#7C4DFF44'},
+ 'Vault Amber':{'bg':'#0B0906','card':'#171208','accent':'#FFB300','accent2':'#FFE082','danger':'#FF5252','ok':'#9CCC65','text':'#F5EBD8','sub':'#A08C6A','glow':'#FFB30044'},
+ 'Matrix Green':{'bg':'#030803','card':'#0A140A','accent':'#00C853','accent2':'#B2FF59','danger':'#FF1744','ok':'#00E676','text':'#D8F5D8','sub':'#6F9F6F','glow':'#00C85344'},
+ 'Crimson Rain':{'bg':'#0A0508','card':'#160B10','accent':'#FF1744','accent2':'#FF8A80','danger':'#FF9100','ok':'#69F0AE','text':'#FBE9EC','sub':'#B07C86','glow':'#FF174444'},
+ 'Paper Light':{'bg':'#F2F4F8','card':'#FFFFFF','accent':'#1565C0','accent2':'#0097A7','danger':'#C62828','ok':'#2E7D32','text':'#1A2230','sub':'#5F6B7A','glow':'#1565C022'}}
 LANGS={'ru':'Русский','en':'English','ja':'日本語','zh':'中文'}
 T={'ru':{'tab1':'Прошивка','tab2':'Журнал','classic':'Загрузчики архивов BL/AP/CP/CSC + PIT','dyn':'Очередь разделов','add':'➕ Слот','multi':'📦 Добавить файлы','flash':'⚡ STRIKE','kill':'⛔ KILL','sett':'Настройки','restart':'Язык применится после перезапуска','upd':'Обновление','theme':'Тема','lang':'Язык','savepit':'Save PIT','fixmac':'Выгрузить kext и снять карантин'},
 'en':{'tab1':'Flash','tab2':'Log','classic':'Archive loaders BL/AP/CP/CSC + PIT','dyn':'Partition queue','add':'➕ Slot','multi':'📦 Add files','flash':'⚡ STRIKE','kill':'⛔ KILL','sett':'Settings','restart':'Language applies after restart','upd':'Update','theme':'Theme','lang':'Language','savepit':'Save PIT','fixmac':'Unload kexts & clear quarantine'},
@@ -62,18 +62,61 @@ class Eng:
     s.p.kill()
    except Exception:
     pass
-class RBtn(tk.Canvas):
- def __init__(s,m,th,text,cmd,w=120,h=30,kind='p',font=('Consolas',9,'bold'),rad=10):
-  tk.Canvas.__init__(s,m,width=w,height=h,bg=th['bg'],highlightthickness=0)
-  s.th=th;s.cmd=cmd;s.w=w;s.h=h;s.kind=kind;s.text=text;s.font=font;s.rad=rad
-  s.draw(th['accent'] if kind=='p' else th['card'])
-  s.bind('<Enter>',lambda e:s.draw(th['accent2'] if kind=='p' else th['card'],1))
-  s.bind('<Leave>',lambda e:s.draw(th['accent'] if kind=='p' else th['card']))
-  s.bind('<Button-1>',lambda e:cmd())
- def draw(s,fill,lift=0):
-  s.delete('all');r=s.rad;L=lift;W=s.w-L;H=s.h-L
-  s.create_polygon([r+L,L,W-r,L,W,L,W,r+L,W,H-r-L,W,H-L,W-r,H-L,r+L,H-L,L,H-L,L,H-r-L,L,r+L,L,L],smooth=True,fill=fill,outline=None if s.kind=='p' else s.th['accent'])
-  s.create_text(s.w/2,s.h/2,text=s.text,fill='#000' if s.kind=='p' else s.th['text'],font=s.font)
+class NeonBtn(tk.Canvas):
+ def __init__(s,master,text,command,bg=None,fg='#000',w=140,h=38,radius=10,font=None,pulse=False,**kw):
+  th=master.th if hasattr(master,'th') else {'bg':'#07090F','card':'#0E1320','accent':'#0088FF','accent2':'#00F0FF','text':'#E0E6ED'}
+  s.th=th;s.bg=bg or th['accent'];s.fg=fg;s.text=text;s.command=command
+  s.w=w;s.h=h;s.radius=radius
+  s.font=font or ('Segoe UI',11,'bold') if 'STRIKE' in text else ('Segoe UI',9)
+  s.pulse=pulse;s.pulse_on=False;s.pulse_id=None
+  tk.Canvas.__init__(s,master,width=w,height=h,bg=th['bg'],highlightthickness=0,**kw)
+  s._draw(s.bg,0)
+  s.bind('<Enter>',lambda e:s._draw(th['accent2'] if bg==th['accent'] else s._lighten(s.bg),1))
+  s.bind('<Leave>',lambda e:s._draw(s.bg,0))
+  s.bind('<Button-1>',lambda e:(s._draw(s._darken(s.bg),2),command()))
+  s.bind('<ButtonRelease-1>',lambda e:s._draw(s.bg,0))
+  if pulse:
+   s._start_pulse()
+ def _lighten(s,c):
+  try:
+   r,g,b=int(c[1:3],16),int(c[3:5],16),int(c[5:7],16)
+   return '#%02x%02x%02x'%(min(255,r+40),min(255,g+40),min(255,b+40))
+  except:
+   return c
+ def _darken(s,c):
+  try:
+   r,g,b=int(c[1:3],16),int(c[3:5],16),int(c[5:7],16)
+   return '#%02x%02x%02x'%(max(0,r-40),max(0,g-40),max(0,b-40))
+  except:
+   return c
+ def _draw(s,fill,lift):
+  s.delete('all')
+  r=s.radius;L=lift;W=s.w-2*L;H=s.h-2*L
+  x1,y1,x2,y2=L,L,L+W,L+H
+  s.create_arc(x1,y1,x1+2*r,y1+2*r,start=90,extent=90,style='arc',outline=fill,width=2)
+  s.create_arc(x2-2*r,y1,x2,y1+2*r,start=0,extent=90,style='arc',outline=fill,width=2)
+  s.create_arc(x1,y2-2*r,x1+2*r,y2,start=180,extent=90,style='arc',outline=fill,width=2)
+  s.create_arc(x2-2*r,y2-2*r,x2,y2,start=270,extent=90,style='arc',outline=fill,width=2)
+  s.create_line(x1+r,y1,x2-r,y1,fill=fill,width=2)
+  s.create_line(x1+r,y2,x2-r,y2,fill=fill,width=2)
+  s.create_line(x1,y1+r,x1,y2-r,fill=fill,width=2)
+  s.create_line(x2,y1+r,x2,y2-r,fill=fill,width=2)
+  s.create_text(s.w/2,s.h/2,text=s.text,fill=s.fg,font=s.font)
+ def _start_pulse(s):
+  def tick():
+   if s.pulse:
+    s.pulse_on=not s.pulse_on
+    if s.pulse_on:
+     s.configure(highlightbackground=s.th['accent2'],highlightthickness=3)
+    else:
+     s.configure(highlightbackground=s.th['bg'],highlightthickness=0)
+    s.pulse_id=s.after(800,tick)
+  tick()
+ def stop_pulse(s):
+  s.pulse=False
+  if s.pulse_id:
+   s.after_cancel(s.pulse_id)
+  s.configure(highlightbackground=s.th['bg'],highlightthickness=0)
 class Station(tk.Tk):
  def __init__(s):
   tk.Tk.__init__(s)
@@ -88,11 +131,11 @@ class Station(tk.Tk):
   s.th=dict(THEMES[s.cfg.get('theme','Storm Blue')])
   if s.cfg.get('accent'):
    s.th['accent']=s.cfg['accent']
-  s.P={'compact':4,'cozy':7,'wide':11}[s.cfg.get('density','cozy')]
-  s.R=s.cfg.get('radius',10)
+  s.font_name=s.cfg.get('font','')
+  s.font_size=s.cfg.get('size',10)
   s.eng=Eng();s.q=queue.Queue();s.busy=False;s.rows=[];s.tmp_dirs=[];s.tick=0;s.hdr_btns=[];s.lastb=0;s.lastt=time.time()
   s.title(APP+' '+VER+' | Download Mode (Loke Protocol)')
-  s.geometry('960x760');s.configure(bg=s.th['bg'])
+  s.geometry('1000x800');s.configure(bg=s.th['bg'])
   s.protocol('WM_DELETE_WINDOW',s.on_close)
   s.apply_style()
   s.plugins=s.load_plugins()
@@ -108,7 +151,7 @@ class Station(tk.Tk):
   st=ttk.Style(s)
   st.theme_use('default')
   st.configure('TNotebook',background=s.th['bg'],borderwidth=0)
-  st.configure('TNotebook.Tab',background=s.th['card'],foreground=s.th['text'],padding=[10,5],font=(s.cfg.get('font','Consolas'),10,'bold'))
+  st.configure('TNotebook.Tab',background=s.th['card'],foreground=s.th['text'],padding=[16,8],font=(s.font_name or 'Segoe UI',11,'bold'))
   st.map('TNotebook.Tab',background=[('selected',s.th['accent'])],foreground=[('selected','#000')])
   st.configure('TCombobox',fieldbackground=s.th['bg'],foreground=s.th['text'],background=s.th['card'],arrowcolor=s.th['accent'])
   st.configure('TProgressbar',troughcolor=s.th['card'],background=s.th['accent2'])
@@ -122,15 +165,15 @@ class Station(tk.Tk):
   s.destroy()
  def tr(s,k):
   return T[s.lang].get(k,k)
- def fnt(s,sz=9,w=''):
-  mult=s.cfg.get('size',10)/10.0
-  n=max(8,int(round(sz*mult)))
-  return (s.cfg.get('font','Consolas'),n,w) if w else (s.cfg.get('font','Consolas'),n)
+ def fnt(s,sz=10,w=''):
+  name=s.font_name or 'Segoe UI'
+  n=max(8,int(round(sz*s.font_size/10.0)))
+  return (name,n,w) if w else (name,n)
  def ld(s):
   try:
    return json.load(open(CFG))
   except Exception:
-   return {'theme':'Storm Blue','density':'cozy','radius':10,'font':'Consolas','size':10,'lang':'','confirm':True,'disabled':[],'post':'reboot'}
+   return {'theme':'Storm Blue','font':'','size':10,'lang':'','confirm':True,'disabled':[],'post':'reboot'}
  def sv(s):
   os.makedirs(CFGDIR,exist_ok=True);json.dump(s.cfg,open(CFG,'w'))
  def load_plugins(s):
@@ -162,7 +205,10 @@ class Station(tk.Tk):
    return
   s.hdr_btns.append((text,cmd))
   if hasattr(s,'hdr'):
-   tk.Button(s.hdr,text=text,command=cmd,bg=s.th['card'],fg=s.th['accent'],relief='flat').pack(side='right')
+   btn=tk.Button(s.hdr,text=text,command=cmd,bg=s.th['card'],fg=s.th['accent'],relief='flat',font=s.fnt(9),cursor='hand2',padx=8,pady=4)
+   btn.pack(side='right',padx=4)
+   btn.bind('<Enter>',lambda e,b=btn:b.configure(bg=s.th['accent'],fg='#000'))
+   btn.bind('<Leave>',lambda e,b=btn:b.configure(bg=s.th['card'],fg=s.th['accent']))
  def log(s,m,t='c'):
   s.q.put((m,t));s.hook('on_log',m,t)
  def export_log(s):
@@ -170,79 +216,107 @@ class Station(tk.Tk):
   if p:
    open(p,'w').write(s.txt.get('1.0','end'))
  def ui(s):
-  s.hdr=tk.Frame(s,bg=s.th['bg']);s.hdr.pack(fill='x')
-  tk.Label(s.hdr,text='⚡ '+APP+' '+VER,fg=s.th['accent2'],bg=s.th['bg'],font=s.fnt(14,'bold')).pack(side='left',padx=12,pady=6)
-  tk.Button(s.hdr,text='ℹ️',command=s.update,bg=s.th['card'],fg=s.th['accent'],relief='flat').pack(side='right')
-  tk.Button(s.hdr,text='⚙️',command=s.settings,bg=s.th['card'],fg=s.th['accent'],relief='flat').pack(side='right')
+  s.hdr=tk.Frame(s,bg=s.th['bg'],height=50);s.hdr.pack(fill='x')
+  s.hdr.pack_propagate(False)
+  tk.Label(s.hdr,text='⚡ '+APP+' '+VER,fg=s.th['accent2'],bg=s.th['bg'],font=s.fnt(16,'bold')).pack(side='left',padx=16,pady=10)
+  tk.Label(s.hdr,text='Download Mode (Loke Protocol)',fg=s.th['sub'],bg=s.th['bg'],font=s.fnt(9)).pack(side='left',pady=10)
+  tk.Button(s.hdr,text='ℹ️',command=s.update,bg=s.th['card'],fg=s.th['accent'],relief='flat',font=s.fnt(10),cursor='hand2',padx=10,pady=6).pack(side='right',padx=4)
+  tk.Button(s.hdr,text='⚙️',command=s.settings,bg=s.th['card'],fg=s.th['accent'],relief='flat',font=s.fnt(10),cursor='hand2',padx=10,pady=6).pack(side='right',padx=4)
   for text,cmd in s.hdr_btns:
-   tk.Button(s.hdr,text=text,command=cmd,bg=s.th['card'],fg=s.th['accent'],relief='flat').pack(side='right')
+   btn=tk.Button(s.hdr,text=text,command=cmd,bg=s.th['card'],fg=s.th['accent'],relief='flat',font=s.fnt(9),cursor='hand2',padx=8,pady=4)
+   btn.pack(side='right',padx=4)
+   btn.bind('<Enter>',lambda e,b=btn:b.configure(bg=s.th['accent'],fg='#000'))
+   btn.bind('<Leave>',lambda e,b=btn:b.configure(bg=s.th['card'],fg=s.th['accent']))
   if platform.system()=='Darwin':
-   db=tk.Frame(s,bg=s.th['card']);db.pack(fill='x')
-   s.drv=tk.Label(db,text='kext: scanning…',bg=s.th['card'],fg=s.th['sub'],font=s.fnt(9));s.drv.pack(side='left',padx=10,pady=3)
-   tk.Button(db,text=s.tr('fixmac'),command=s.fix_mac,bg=s.th['danger'],fg='#FFF',relief='flat',font=s.fnt(9)).pack(side='right',padx=6,pady=3)
+   db=tk.Frame(s,bg=s.th['card'],highlightbackground=s.th['accent'],highlightthickness=1);db.pack(fill='x',padx=12,pady=6)
+   s.drv=tk.Label(db,text='kext: scanning…',bg=s.th['card'],fg=s.th['sub'],font=s.fnt(9));s.drv.pack(side='left',padx=12,pady=6)
+   tk.Button(db,text=s.tr('fixmac'),command=s.fix_mac,bg=s.th['danger'],fg='#FFF',relief='flat',font=s.fnt(9,'bold'),cursor='hand2',padx=10,pady=4).pack(side='right',padx=8,pady=4)
    s.scan_kexts()
-  bar=tk.Frame(s,bg=s.th['bg']);bar.pack(fill='x')
-  s.ring=tk.Canvas(bar,width=40,height=40,bg=s.th['bg'],highlightthickness=0);s.ring.pack(side='left',padx=10)
-  s.arc=s.ring.create_arc(6,6,34,34,start=0,extent=300,outline=s.th['danger'],width=3,style='arc')
-  s.state=tk.Label(bar,text='OFFLINE',fg=s.th['sub'],bg=s.th['bg'],font=s.fnt(10,'bold'));s.state.pack(side='left')
-  s.pb=ttk.Progressbar(bar,length=240,mode='determinate');s.pb.pack(side='left',padx=10)
-  s.stage=tk.Label(bar,text='',fg=s.th['sub'],bg=s.th['bg'],font=s.fnt(8));s.stage.pack(side='left')
-  s.nb=ttk.Notebook(s);s.nb.pack(fill='both',expand=1,padx=8,pady=4)
+  bar=tk.Frame(s,bg=s.th['bg']);bar.pack(fill='x',padx=12,pady=6)
+  s.ring=tk.Canvas(bar,width=48,height=48,bg=s.th['bg'],highlightthickness=0);s.ring.pack(side='left',padx=8)
+  s.arc=s.ring.create_arc(6,6,42,42,start=0,extent=300,outline=s.th['danger'],width=4,style='arc')
+  s.arc_bg=s.ring.create_arc(6,6,42,42,start=0,extent=360,outline=s.th['card'],width=4,style='arc')
+  s.ring.lower(s.arc_bg)
+  s.state=tk.Label(bar,text='OFFLINE',fg=s.th['sub'],bg=s.th['bg'],font=s.fnt(11,'bold'));s.state.pack(side='left',padx=8)
+  s.pb=ttk.Progressbar(bar,length=300,mode='determinate');s.pb.pack(side='left',padx=12)
+  s.stage=tk.Label(bar,text='',fg=s.th['accent2'],bg=s.th['bg'],font=s.fnt(9));s.stage.pack(side='left')
+  s.nb=ttk.Notebook(s);s.nb.pack(fill='both',expand=1,padx=12,pady=8)
   f1=tk.Frame(s.nb,bg=s.th['bg']);s.nb.add(f1,text=s.tr('tab1'))
   f2=tk.Frame(s.nb,bg=s.th['bg']);s.nb.add(f2,text=s.tr('tab2'))
   c1=s.card(f1,s.tr('classic'))
   s.files={}
   for n in ['BL','AP','CP','CSC']:
-   w=tk.Frame(c1,bg=s.th['card']);w.pack(fill='x',padx=8,pady=2)
-   tk.Label(w,text=n,width=4,fg=s.th['accent2'],bg=s.th['card'],font=s.fnt(10,'bold')).pack(side='left')
+   w=tk.Frame(c1,bg=s.th['card']);w.pack(fill='x',padx=12,pady=4)
+   tk.Label(w,text=n,width=4,fg=s.th['accent2'],bg=s.th['card'],font=s.fnt(11,'bold')).pack(side='left',padx=8)
    v=tk.StringVar();s.files[n]=v
-   tk.Entry(w,textvariable=v,bg=s.th['bg'],fg=s.th['text'],insertbackground=s.th['accent2'],relief='flat',font=s.fnt(9)).pack(side='left',fill='x',expand=1,padx=4)
-   tk.Button(w,text='📁',command=lambda n=n,v=v:s.ingest_pick(n,v),bg=s.th['accent'],fg='#000',relief='flat').pack(side='right')
-  w=tk.Frame(c1,bg=s.th['card']);w.pack(fill='x',padx=8,pady=2)
-  tk.Label(w,text='PIT',width=4,fg=s.th['accent2'],bg=s.th['card'],font=s.fnt(10,'bold')).pack(side='left')
-  s.pitv=tk.StringVar();tk.Entry(w,textvariable=s.pitv,bg=s.th['bg'],fg=s.th['text'],relief='flat',font=s.fnt(9)).pack(side='left',fill='x',expand=1,padx=4)
-  tk.Button(w,text='📁',command=lambda:s.pick(s.pitv),bg=s.th['accent'],fg='#000',relief='flat').pack(side='right')
-  tk.Button(w,text=s.tr('savepit'),command=s.save_pit,bg=s.th['card'],fg=s.th['accent2'],relief='flat',font=s.fnt(9)).pack(side='right',padx=4)
-  opt=tk.Frame(c1,bg=s.th['card']);opt.pack(fill='x',padx=8,pady=4)
+   tk.Entry(w,textvariable=v,bg=s.th['bg'],fg=s.th['text'],insertbackground=s.th['accent2'],relief='flat',font=s.fnt(10)).pack(side='left',fill='x',expand=1,padx=8,pady=6)
+   btn=tk.Button(w,text='📁',command=lambda n=n,v=v:s.ingest_pick(n,v),bg=s.th['accent'],fg='#000',relief='flat',font=s.fnt(10,'bold'),cursor='hand2',padx=12,pady=4)
+   btn.pack(side='right',padx=6,pady=4)
+   btn.bind('<Enter>',lambda e,b=btn:b.configure(bg=s.th['accent2']))
+   btn.bind('<Leave>',lambda e,b=btn:b.configure(bg=s.th['accent']))
+  w=tk.Frame(c1,bg=s.th['card']);w.pack(fill='x',padx=12,pady=4)
+  tk.Label(w,text='PIT',width=4,fg=s.th['accent2'],bg=s.th['card'],font=s.fnt(11,'bold')).pack(side='left',padx=8)
+  s.pitv=tk.StringVar();tk.Entry(w,textvariable=s.pitv,bg=s.th['bg'],fg=s.th['text'],relief='flat',font=s.fnt(10)).pack(side='left',fill='x',expand=1,padx=8,pady=6)
+  btn=tk.Button(w,text='📁',command=lambda:s.pick(s.pitv),bg=s.th['accent'],fg='#000',relief='flat',font=s.fnt(10,'bold'),cursor='hand2',padx=12,pady=4)
+  btn.pack(side='right',padx=4,pady=4)
+  btn.bind('<Enter>',lambda e,b=btn:b.configure(bg=s.th['accent2']))
+  btn.bind('<Leave>',lambda e,b=btn:b.configure(bg=s.th['accent']))
+  btn2=tk.Button(w,text=s.tr('savepit'),command=s.save_pit,bg=s.th['card'],fg=s.th['accent2'],relief='flat',font=s.fnt(9,'bold'),cursor='hand2',padx=10,pady=4)
+  btn2.pack(side='right',padx=4,pady=4)
+  btn2.bind('<Enter>',lambda e,b=btn2:b.configure(bg=s.th['accent'],fg='#000'))
+  btn2.bind('<Leave>',lambda e,b=btn2:b.configure(bg=s.th['card'],fg=s.th['accent2']))
+  opt=tk.Frame(c1,bg=s.th['card']);opt.pack(fill='x',padx=12,pady=6)
   s.repart=tk.BooleanVar()
-  tk.Checkbutton(opt,text='Re-Partition',variable=s.repart,bg=s.th['card'],fg=s.th['text'],selectcolor=s.th['bg'],font=s.fnt(9)).pack(side='left')
-  tk.Label(opt,text='post:',bg=s.th['card'],fg=s.th['sub'],font=s.fnt(9)).pack(side='left',padx=(10,2))
+  tk.Checkbutton(opt,text='Re-Partition',variable=s.repart,bg=s.th['card'],fg=s.th['text'],selectcolor=s.th['bg'],font=s.fnt(10),cursor='hand2').pack(side='left',padx=8)
+  tk.Label(opt,text='post:',bg=s.th['card'],fg=s.th['sub'],font=s.fnt(10)).pack(side='left',padx=(16,4))
   s.postv=tk.StringVar(value=s.cfg.get('post','reboot'))
-  ttk.Combobox(opt,textvariable=s.postv,values=['reboot','no-reboot','poweroff'],state='readonly',width=10).pack(side='left')
-  tk.Button(opt,text='vbmeta_disabled',command=s.vbmeta,bg=s.th['card'],fg=s.th['accent2'],relief='flat',font=s.fnt(9)).pack(side='right')
+  ttk.Combobox(opt,textvariable=s.postv,values=['reboot','no-reboot','poweroff'],state='readonly',width=12,font=s.fnt(10)).pack(side='left',padx=4)
+  btn=tk.Button(opt,text='vbmeta_disabled',command=s.vbmeta,bg=s.th['card'],fg=s.th['accent2'],relief='flat',font=s.fnt(9,'bold'),cursor='hand2',padx=10,pady=4)
+  btn.pack(side='right',padx=8)
+  btn.bind('<Enter>',lambda e,b=btn:b.configure(bg=s.th['accent'],fg='#000'))
+  btn.bind('<Leave>',lambda e,b=btn:b.configure(bg=s.th['card'],fg=s.th['accent2']))
   c2=s.card(f1,s.tr('dyn'))
-  s.dyn=tk.Frame(c2,bg=s.th['card']);s.dyn.pack(fill='both',expand=1,padx=8,pady=2)
+  s.dyn=tk.Frame(c2,bg=s.th['card']);s.dyn.pack(fill='both',expand=1,padx=8,pady=4)
   for d in list(s.rows):
    s.add_row(d)
-  rb=tk.Frame(c2,bg=s.th['card']);rb.pack(fill='x',padx=8,pady=4)
-  RBtn(rb,s.th,s.tr('add'),lambda:s.add_row(),kind='s',rad=s.R).pack(side='left')
-  RBtn(rb,s.th,s.tr('multi'),s.multi,kind='s',rad=s.R).pack(side='left',padx=6)
-  bot=tk.Frame(f1,bg=s.th['bg']);bot.pack(fill='x',padx=s.P,pady=s.P)
-  RBtn(bot,s.th,s.tr('flash'),s.flash,w=170,h=40,font=s.fnt(12,'bold'),rad=s.R).pack(side='left')
-  RBtn(bot,s.th,s.tr('kill'),s.kill,w=110,h=40,kind='d',font=s.fnt(12,'bold'),rad=s.R).pack(side='left',padx=8)
-  s.txt=tk.Text(f2,bg='#000' if s.th['bg']<'#808080' else '#FFFFFF',fg=s.th['accent2'],relief='flat',font=s.fnt(9))
-  s.txt.pack(fill='both',expand=1,padx=8,pady=8)
+  rb=tk.Frame(c2,bg=s.th['card']);rb.pack(fill='x',padx=8,pady=6)
+  NeonBtn(rb,s.tr('add'),lambda:s.add_row(),bg=s.th['card'],fg=s.th['accent2'],w=140,h=36,font=s.fnt(10,'bold')).pack(side='left',padx=4)
+  NeonBtn(rb,s.tr('multi'),s.multi,bg=s.th['card'],fg=s.th['accent2'],w=180,h=36,font=s.fnt(10,'bold')).pack(side='left',padx=4)
+  bot=tk.Frame(f1,bg=s.th['bg']);bot.pack(fill='x',padx=12,pady=10)
+  s.strike_btn=NeonBtn(bot,s.tr('flash'),s.flash,bg=s.th['accent'],fg='#000',w=200,h=50,font=s.fnt(14,'bold'),pulse=True)
+  s.strike_btn.pack(side='left',padx=4)
+  NeonBtn(bot,s.tr('kill'),s.kill,bg=s.th['danger'],fg='#FFF',w=140,h=50,font=s.fnt(12,'bold')).pack(side='left',padx=8)
+  s.txt=tk.Text(f2,bg='#000' if s.th['bg']<'#808080' else '#FFFFFF',fg=s.th['accent2'],relief='flat',font=('Consolas',10),wrap='word')
+  s.txt.pack(fill='both',expand=1,padx=12,pady=12)
  def card(s,parent,title):
-  f=tk.Frame(parent,bg=s.th['card'],highlightbackground=s.th['accent'],highlightthickness=1)
-  f.pack(fill='x',padx=s.P,pady=s.P)
-  tk.Label(f,text=title,bg=s.th['card'],fg=s.th['accent'],font=s.fnt(10,'bold')).pack(anchor='w',padx=8,pady=(6,0))
+  f=tk.Frame(parent,bg=s.th['card'],highlightbackground=s.th['glow'] if 'glow' in s.th else s.th['accent'],highlightthickness=2)
+  f.pack(fill='x',padx=12,pady=8)
+  hdr=tk.Frame(f,bg=s.th['card']);hdr.pack(fill='x')
+  tk.Label(hdr,text=title,bg=s.th['card'],fg=s.th['accent'],font=s.fnt(12,'bold')).pack(anchor='w',padx=12,pady=8)
+  tk.Frame(hdr,bg=s.th['accent'],height=2).pack(fill='x',padx=12)
   return f
  def add_row(s,d=None):
   if d is None:
    d={'en':True,'path':'','part':'BOOT'};s.rows.append(d)
-  w=tk.Frame(s.dyn,bg=s.th['card']);w.pack(fill='x',pady=1)
+  w=tk.Frame(s.dyn,bg=s.th['card']);w.pack(fill='x',pady=2)
   en=tk.BooleanVar(value=d['en'])
-  tk.Checkbutton(w,variable=en,bg=s.th['card'],selectcolor=s.th['bg'],command=lambda:d.update(en=en.get())).pack(side='left')
+  tk.Checkbutton(w,variable=en,bg=s.th['card'],selectcolor=s.th['bg'],command=lambda:d.update(en=en.get())).pack(side='left',padx=4)
   pv=tk.StringVar(value=d['path']);pv.trace_add('write',lambda *e:d.update(path=pv.get()))
-  tk.Entry(w,textvariable=pv,bg=s.th['bg'],fg=s.th['text'],width=22,relief='flat',font=s.fnt(9)).pack(side='left',padx=2)
-  tk.Button(w,text='📁',command=lambda:s.pick(pv),bg=s.th['accent'],fg='#000',relief='flat').pack(side='left')
+  tk.Entry(w,textvariable=pv,bg=s.th['bg'],fg=s.th['text'],width=24,relief='flat',font=s.fnt(10)).pack(side='left',padx=4,fill='x',expand=1)
+  btn=tk.Button(w,text='📁',command=lambda:s.pick(pv),bg=s.th['accent'],fg='#000',relief='flat',font=s.fnt(9,'bold'),cursor='hand2',padx=8,pady=2)
+  btn.pack(side='left',padx=2)
+  btn.bind('<Enter>',lambda e,b=btn:b.configure(bg=s.th['accent2']))
+  btn.bind('<Leave>',lambda e,b=btn:b.configure(bg=s.th['accent']))
   pt=tk.StringVar(value=d['part']);pt.trace_add('write',lambda *e:d.update(part=pt.get()))
-  ttk.Combobox(w,textvariable=pt,values=['BOOT','RECOVERY','VBMETA','VBMETA_SYSTEM','SYSTEM','SUPER','VENDOR','USERDATA','MODEM','CACHE','DTBO','SBOOT','PARAM','UP_PARAM','OPTICS','PRISM'],width=12).pack(side='left',padx=2)
+  ttk.Combobox(w,textvariable=pt,values=['BOOT','RECOVERY','VBMETA','VBMETA_SYSTEM','SYSTEM','SUPER','VENDOR','USERDATA','MODEM','CACHE','DTBO','SBOOT','PARAM','UP_PARAM','OPTICS','PRISM'],width=12,font=s.fnt(9)).pack(side='left',padx=4)
   def rm():
    if d in s.rows:
     s.rows.remove(d)
    w.destroy()
-  tk.Button(w,text='❌',command=rm,bg=s.th['danger'],fg='#FFF',relief='flat').pack(side='right')
+  btn=tk.Button(w,text='❌',command=rm,bg=s.th['danger'],fg='#FFF',relief='flat',font=s.fnt(9,'bold'),cursor='hand2',padx=8,pady=2)
+  btn.pack(side='right',padx=4)
+  btn.bind('<Enter>',lambda e,b=btn:b.configure(bg=s.th['danger']))
+  btn.bind('<Leave>',lambda e,b=btn:b.configure(bg=s.th['danger']))
  def pick(s,v):
   p=filedialog.askopenfilename()
   if p:
@@ -445,6 +519,8 @@ class Station(tk.Tk):
   if not s.preflight(active):
    return
   s.busy=True;s.state.config(text='FLASHING',fg=s.th['accent']);s.pb['value']=0;s.lastb=0;s.lastt=time.time()
+  if hasattr(s,'strike_btn') and s.strike_btn:
+   s.strike_btn.stop_pulse()
   def run():
    try:
     cmd=[s.eng.bin(),'flash']
@@ -477,6 +553,8 @@ class Station(tk.Tk):
   threading.Thread(target=run,daemon=True).start()
  def kill(s):
   s.eng.kill();s.busy=False;s.log('killed','warn');s.state.config(text='OFFLINE',fg=s.th['sub'])
+  if hasattr(s,'strike_btn') and s.strike_btn:
+   s.strike_btn.stop_pulse()
  def settings(s):
   w=tk.Toplevel(s);w.configure(bg=s.th['bg']);w.title(s.tr('sett'));w.grab_set()
   def row(t):
@@ -491,15 +569,10 @@ class Station(tk.Tk):
     s.cfg['accent']=c
   tk.Button(w,text='pick color',command=ac,bg=s.th['card'],fg=s.th['text']).pack(padx=12)
   row('font / size')
-  ff=ttk.Combobox(w,values=['Consolas','JetBrains Mono','Segoe UI','Monaco','Noto Sans'],state='readonly');ff.set(s.cfg.get('font','Consolas'));ff.pack(padx=12)
+  ff=ttk.Combobox(w,values=['','Segoe UI','Consolas','JetBrains Mono','Monaco','Noto Sans'],state='readonly');ff.set(s.cfg.get('font',''));ff.pack(padx=12)
   ff.bind('<<ComboboxSelected>>',lambda e:s.cfg.update(font=ff.get()))
   fs=tk.Spinbox(w,from_=9,to=16,width=5);fs.delete(0,'end');fs.insert(0,s.cfg.get('size',10));fs.pack(padx=12)
   fs.bind('<Return>',lambda e:s.cfg.update(size=int(fs.get())))
-  row('density / radius')
-  dn=ttk.Combobox(w,values=['compact','cozy','wide'],state='readonly');dn.set(s.cfg.get('density','cozy'));dn.pack(padx=12)
-  dn.bind('<<ComboboxSelected>>',lambda e:s.cfg.update(density=dn.get()))
-  rd=tk.Scale(w,from_=4,to=18,orient='horizontal',bg=s.th['card'],fg=s.th['text'],highlightthickness=0);rd.set(s.cfg.get('radius',10));rd.pack(padx=12)
-  rd.bind('<ButtonRelease-1>',lambda e:s.cfg.update(radius=rd.get()))
   row(s.tr('lang'))
   lg=ttk.Combobox(w,values=list(LANGS.values()),state='readonly');lg.set(LANGS[s.lang]);lg.pack(padx=12)
   lg.bind('<<ComboboxSelected>>',lambda e:(s.cfg.update(lang=[a for a,b in LANGS.items() if b==lg.get()][0]),messagebox.showinfo(s.tr('upd'),s.tr('restart'))))
@@ -538,8 +611,6 @@ class Station(tk.Tk):
   s.th=dict(THEMES[s.cfg.get('theme','Storm Blue')])
   if s.cfg.get('accent'):
    s.th['accent']=s.cfg['accent']
-  s.P={'compact':4,'cozy':7,'wide':11}[s.cfg.get('density','cozy')]
-  s.R=s.cfg.get('radius',10)
   s.apply_style()
   for c in s.winfo_children():
    c.destroy()
